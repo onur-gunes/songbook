@@ -294,7 +294,10 @@
         if (t) {
             if (a) {
                 // The audio clock is the transport; the page follows it in
-                // stepScroll. If the track is at its end, start over.
+                // stepScroll. Start the track from the beginning so the scroll
+                // starts at the top of the song rather than jumping to wherever
+                // a previously-played track was left paused.
+                a.currentTime = 0;
                 if (SB.startBackingPlayback) SB.startBackingPlayback();
             } else {
                 // Timing-only metadata: hold at the sheet start through the
