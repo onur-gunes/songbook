@@ -2971,6 +2971,107 @@ body.pattern-open { overflow: hidden; }
     }
 }
 
+/* backing track */
+
+.backing-block {
+    margin-top: 26px;
+    padding: 14px 16px 16px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+}
+
+.backing-block.dragover {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.backing-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.backing-status {
+    color: var(--muted);
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.backing-status.is-ready { color: var(--easy); }
+.backing-status.is-error { color: var(--hard); }
+
+.backing-hint {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 0.82rem;
+    line-height: 1.45;
+}
+
+.backing-timing {
+    margin: 8px 0 0;
+    color: var(--text);
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.backing-transport {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.backing-play {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+    color: var(--text);
+    cursor: pointer;
+    font-size: 0.95rem;
+    line-height: 1;
+}
+
+.backing-play:hover { border-color: var(--accent); color: var(--accent); }
+.backing-play:disabled { opacity: 0.45; cursor: default; }
+
+.backing-time {
+    min-width: 82px;
+    color: var(--muted);
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.backing-seek {
+    flex: 1 1 160px;
+    min-width: 120px;
+    accent-color: var(--accent);
+}
+
+.backing-volume {
+    display: flex;
+    align-items: center;
+    width: 84px;
+}
+
+.backing-volume input { width: 100%; accent-color: var(--accent); }
+
+.backing-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+#backingAudio { display: none; }
+
 /* notes */
 
 .notes-block { margin-top: 26px; }
@@ -5332,6 +5433,31 @@ button.structure-close,
         </div>
 
         <div id="sheet" class="sheet" tabindex="0" aria-label="Chord sheet"></div>
+
+        <section id="backingBlock" class="backing-block" aria-labelledby="backingTitle">
+            <div class="backing-head">
+                <h2 id="backingTitle" class="section-title">Backing track</h2>
+                <span id="backingStatus" class="backing-status" role="status" aria-live="polite">Optional</span>
+            </div>
+            <p id="backingHint" class="backing-hint">Load a Backline mix and its metadata JSON. The JSON sets the vocal entry and exact duration.</p>
+            <p id="backingTiming" class="backing-timing" hidden></p>
+            <div id="backingTransport" class="backing-transport" hidden>
+                <button id="backingPlay" class="backing-play" type="button" aria-label="Play backing track">▶</button>
+                <span id="backingTime" class="backing-time" aria-live="off">0:00 / 0:00</span>
+                <input id="backingSeek" class="backing-seek" type="range" min="0" max="1000" value="0"
+                       aria-label="Seek backing track" />
+                <label class="backing-volume">
+                    <span class="sr-only">Backing track volume</span>
+                    <input id="backingVolume" type="range" min="0" max="100" value="100" aria-label="Backing track volume" />
+                </label>
+            </div>
+            <div class="backing-actions">
+                <button id="backingLoad" class="pill-btn" type="button">Load files</button>
+                <button id="backingRemove" class="pill-btn" type="button" hidden>Remove</button>
+                <input id="backingFile" type="file" accept="audio/*,application/json,.json" multiple hidden />
+            </div>
+            <audio id="backingAudio" preload="metadata"></audio>
+        </section>
 
         <section class="notes-block">
             <h2 class="section-title">My notes</h2>
@@ -8425,10 +8551,13 @@ button.structure-close,
         if (dbPromise) return dbPromise;
         dbPromise = new Promise(function (res, rej) {
             if (!window.indexedDB) { rej(new Error('no indexedDB')); return; }
-            var req = window.indexedDB.open(SB.NS, 1);
+            // v2 adds the per-song backing-track store. The songbooks store is
+            // unchanged, so an existing v1 database upgrades in place.
+            var req = window.indexedDB.open(SB.NS, 2);
             req.onupgradeneeded = function () {
                 var db = req.result;
                 if (!db.objectStoreNames.contains('songbooks')) db.createObjectStore('songbooks', { keyPath: 'id' });
+                if (!db.objectStoreNames.contains('tracks')) db.createObjectStore('tracks', { keyPath: 'key' });
             };
             req.onsuccess = function () {
                 var db = req.result;
@@ -8486,6 +8615,565 @@ button.structure-close,
             });
         });
     }
+
+    /* ---------------- IndexedDB (per-song backing tracks) ---------------- */
+
+    /* One record per song, keyed by the composite "sbId\0songId" used for
+     * favourites and notes. Audio is stored as a Blob; it can be a few
+     * megabytes, which is why it lives here rather than in localStorage. */
+    function trackOp(mode, action) {
+        return idbOpen().then(function (db) {
+            return new Promise(function (res, rej) {
+                var result;
+                var tx = db.transaction('tracks', mode);
+                var req = action(tx.objectStore('tracks'));
+                if (req) req.onsuccess = function () { result = req.result; };
+                tx.oncomplete = function () { res(result); };
+                tx.onerror = function () { rej(txError(tx)); };
+                tx.onabort = function () { rej(txError(tx)); };
+            });
+        });
+    }
+
+    SB.idbTrackGet = function (key) {
+        return trackOp('readonly', function (store) { return store.get(key); });
+    }
+    SB.idbTrackPut = function (record) {
+        return trackOp('readwrite', function (store) { return store.put(record); });
+    }
+    SB.idbTrackDelete = function (key) {
+        return trackOp('readwrite', function (store) { return store.delete(key); });
+    }
+
+})(window.SB = window.SB || {});
+
+</script>
+<script>
+/* Songbook — backing
+ * Optional per-song backing track and Backline metadata
+ *
+ * Part of the window.SB namespace. Loaded as a classic script in the
+ * order set by index.html; see js/core.js for the shared state.
+ *
+ * The audio and its Backline metadata JSON are stored together in IndexedDB,
+ * keyed by the same "songbook\0song" id used for favourites and notes. The
+ * metadata is what makes the auto-scroll musical: it says where the vocals
+ * first enter and how long the track really is.
+ */
+(function (SB) {
+    'use strict';
+
+    var track = null;       // the stored record for the open song
+    var meta = null;        // normalised metadata, or a runtime duration from audio
+    var audio = null;       // the hidden <audio> element
+    var objectUrl = null;
+    var loadToken = 0;
+    var bound = false;
+    var lastError = '';
+    var current = null;     // { sbId, songId }
+
+    function finite(value) {
+        if (typeof value === 'number') return isFinite(value) ? value : null;
+        if (typeof value === 'string' && value.trim() !== '') {
+            var n = parseFloat(value);
+            return isFinite(n) ? n : null;
+        }
+        return null;
+    }
+
+    function clock(seconds) {
+        var total = Math.max(0, Math.round(finite(seconds) || 0));
+        var m = Math.floor(total / 60);
+        var s = total % 60;
+        return m + ':' + (s < 10 ? '0' : '') + s;
+    }
+
+    function ids() {
+        if (!SB.state.active || !SB.state.currentSong) return null;
+        return { sbId: SB.state.active.id, songId: SB.state.currentSong.id };
+    }
+
+    function trackKey(sbId, songId) {
+        return SB.compositeId(sbId, songId);
+    }
+
+    /* Accept the Backline sidecar as written, and be forgiving about older or
+     * hand-made files that use snake_case. A file with no usable duration is
+     * not timing data, so it is rejected rather than silently applied. */
+    SB.normalizeTrackMetadata = function (raw) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+        var duration = finite(raw.duration);
+        if (duration == null || duration <= 0) return null;
+
+        var start = finite(raw.vocalStart);
+        if (start == null) start = finite(raw.vocal_start);
+        var hasVocals = start != null;
+        if (start == null) start = 0;
+
+        var end = finite(raw.vocalEnd);
+        if (end == null) end = finite(raw.vocal_end);
+
+        if (start < 0 || start >= duration) { start = 0; hasVocals = false; }
+        if (end == null || end <= start || end > duration) end = duration;
+
+        var confidence = finite(raw.vocalConfidence);
+        if (confidence == null) confidence = finite(raw.vocal_confidence);
+        if (confidence == null) confidence = 0;
+        confidence = Math.max(0, Math.min(1, confidence));
+
+        return {
+            format: typeof raw.format === 'string' ? raw.format : 'backline.songbook',
+            version: finite(raw.version) || 1,
+            title: typeof raw.title === 'string' ? raw.title : '',
+            audio: typeof raw.audio === 'string' ? raw.audio : '',
+            duration: duration,
+            vocalStart: start,
+            vocalEnd: end,
+            hasVocals: hasVocals,
+            vocalConfidence: confidence,
+            sampleRate: finite(raw.sampleRate),
+            model: typeof raw.model === 'string' ? raw.model : '',
+            createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : ''
+        };
+    };
+
+    function timingFromMeta(value) {
+        if (!value) return null;
+        var duration = finite(value.duration);
+        if (duration == null || duration <= 0) return null;
+        var start = finite(value.vocalStart);
+        if (start == null || start < 0 || start >= duration) start = 0;
+        var end = finite(value.vocalEnd);
+        if (end == null || end <= start || end > duration) end = duration;
+        return { start: start, end: end, duration: duration };
+    }
+
+    SB.trackTiming = function () {
+        return timingFromMeta(meta);
+    };
+
+    SB.backingAudio = function () {
+        return audio;
+    };
+
+    SB.backingMeta = function () {
+        return meta;
+    };
+
+    SB.backingPlaying = function () {
+        return !!(audio && !audio.paused && !audio.ended);
+    };
+
+    function setStatus(text, isError) {
+        var status = SB.$('backingStatus');
+        if (!status) return;
+        status.textContent = text;
+        status.classList.toggle('is-error', !!isError);
+        status.classList.toggle('is-ready', !isError && text !== 'Optional' && text !== 'Loading…');
+    }
+
+    function setHint(text) {
+        var hint = SB.$('backingHint');
+        if (hint) hint.textContent = text;
+    }
+
+    function updateUi() {
+        var block = SB.$('backingBlock');
+        if (!block) return;
+
+        var hasMeta = !!meta;
+        var hasAudio = !!audio;
+        var timing = timingFromMeta(meta);
+
+        if (lastError) {
+            setStatus('Error', true);
+            setHint(lastError);
+        } else if (!track) {
+            setStatus('Optional', false);
+            setHint('Load a Backline mix and its metadata JSON. The JSON sets the vocal entry and exact duration.');
+        } else if (hasMeta && hasAudio) {
+            setStatus('Ready', false);
+            setHint('The scroll follows this track. Speed controls are fixed to the recording.');
+        } else if (hasMeta) {
+            setStatus('Timing only', false);
+            setHint('Timing loaded. Add the matching audio file to play along.');
+        } else if (hasAudio) {
+            setStatus('Audio only', false);
+            setHint('Audio loaded. Add the Backline JSON to start at the vocal entry.');
+        } else {
+            setStatus('Optional', false);
+            setHint('Load a Backline mix and its metadata JSON.');
+        }
+
+        var timingLine = SB.$('backingTiming');
+        if (timingLine) {
+            if (timing) {
+                var text = clock(timing.duration);
+                if (meta && meta.hasVocals && !meta.runtime) {
+                    text += ' · vocals ' + clock(timing.start) + '–' + clock(timing.end);
+                } else if (meta && meta.runtime) {
+                    text += ' · duration from audio';
+                } else {
+                    text += ' · no vocal entry';
+                }
+                timingLine.textContent = text;
+                timingLine.hidden = false;
+            } else {
+                timingLine.textContent = '';
+                timingLine.hidden = true;
+            }
+        }
+
+        var transport = SB.$('backingTransport');
+        if (transport) transport.hidden = !hasAudio;
+
+        var play = SB.$('backingPlay');
+        if (play) {
+            var playing = SB.backingPlaying();
+            play.textContent = playing ? '⏸' : '▶';
+            play.setAttribute('aria-label', playing ? 'Pause backing track' : 'Play backing track');
+            play.disabled = !hasAudio;
+        }
+
+        var remove = SB.$('backingRemove');
+        if (remove) remove.hidden = !track;
+
+        var load = SB.$('backingLoad');
+        if (load) load.textContent = track ? 'Replace files' : 'Load files';
+
+        // The recording is the clock. A scroll-speed multiplier would move the
+        // sheet away from the audio, so those controls are disabled while an
+        // audio track is attached.
+        var speedDown = SB.$('speedDown');
+        var speedUp = SB.$('speedUp');
+        if (speedDown) speedDown.disabled = hasAudio;
+        if (speedUp) speedUp.disabled = hasAudio;
+        var speedValue = SB.$('speedValue');
+        if (speedValue) {
+            speedValue.title = hasAudio
+                ? 'Scroll speed follows the backing track'
+                : '';
+        }
+
+        updateTime();
+    }
+
+    function updateTime() {
+        var time = SB.$('backingTime');
+        var seek = SB.$('backingSeek');
+        if (!time) return;
+        var duration = audio && isFinite(audio.duration) && audio.duration > 0
+            ? audio.duration
+            : (meta ? meta.duration : 0);
+        var currentTime = audio ? audio.currentTime : 0;
+        time.textContent = clock(currentTime) + ' / ' + clock(duration);
+        if (seek) {
+            var fraction = duration > 0 ? Math.min(1, currentTime / duration) : 0;
+            if (document.activeElement !== seek) seek.value = String(Math.round(fraction * 1000));
+        }
+    }
+
+    function resetAudio() {
+        if (audio) {
+            try { audio.pause(); } catch (e) { /* ignore */ }
+            try { audio.removeAttribute('src'); audio.load(); } catch (e) { /* ignore */ }
+        }
+        if (objectUrl) {
+            try { URL.revokeObjectURL(objectUrl); } catch (e) { /* ignore */ }
+            objectUrl = null;
+        }
+    }
+
+    function applyRecord(record) {
+        resetAudio();
+        track = record || null;
+        meta = track && track.meta ? track.meta : null;
+        lastError = '';
+
+        if (track && track.audio) {
+            audio = SB.$('backingAudio');
+            if (audio) {
+                try {
+                    objectUrl = URL.createObjectURL(track.audio);
+                    audio.src = objectUrl;
+                    audio.load();
+                } catch (e) {
+                    lastError = 'This audio file could not be opened.';
+                    audio = null;
+                }
+            }
+        } else {
+            audio = null;
+        }
+        updateUi();
+    }
+
+    function loadForSong(song) {
+        var token = ++loadToken;
+        var keyIds = ids();
+        resetAudio();
+        track = null;
+        meta = null;
+        audio = null;
+        lastError = '';
+        current = keyIds;
+        updateUi();
+
+        if (!keyIds || !song) return Promise.resolve(null);
+
+        return SB.idbTrackGet(trackKey(keyIds.sbId, keyIds.songId)).then(function (record) {
+            if (token !== loadToken) return null;
+            applyRecord(record || null);
+            return record || null;
+        }).catch(function (err) {
+            if (token !== loadToken) return null;
+            lastError = 'Could not load the backing track: ' + err.message;
+            updateUi();
+            return null;
+        });
+    }
+
+    SB.loadBackingForSong = loadForSong;
+
+    SB.stopBacking = function () {
+        loadToken++;
+        resetAudio();
+        audio = null;
+        track = null;
+        meta = null;
+        current = null;
+        lastError = '';
+        updateUi();
+    };
+
+    SB.startBackingPlayback = function () {
+        if (!audio) return;
+        var duration = isFinite(audio.duration) ? audio.duration : 0;
+        if (audio.ended || (duration > 0 && audio.currentTime >= duration - 0.05)) {
+            audio.currentTime = 0;
+        }
+        var promise = audio.play();
+        if (promise && promise.catch) {
+            promise.catch(function () {
+                lastError = 'The browser blocked playback. Tap play again.';
+                updateUi();
+            });
+        }
+    };
+
+    SB.pauseBacking = function () {
+        if (audio) {
+            try { audio.pause(); } catch (e) { /* ignore */ }
+        }
+    };
+
+    SB.resetBacking = function () {
+        if (audio) {
+            try { audio.pause(); audio.currentTime = 0; } catch (e) { /* ignore */ }
+        }
+        updateUi();
+    };
+
+    function readJson(file) {
+        return new Promise(function (resolve, reject) {
+            var reader = new FileReader();
+            reader.onload = function () { resolve(String(reader.result || '')); };
+            reader.onerror = function () { reject(new Error('could not read ' + file.name)); };
+            reader.readAsText(file);
+        });
+    }
+
+    function isJson(file) {
+        return file.type === 'application/json' || /\.json$/i.test(file.name);
+    }
+
+    function isAudio(file) {
+        return /^audio\//.test(file.type || '') ||
+            /\.(mp3|wav|wave|flac|m4a|aac|ogg|oga|opus|aiff?)$/i.test(file.name);
+    }
+
+    SB.attachBackingFiles = function (files) {
+        var keyIds = ids();
+        if (!keyIds) return Promise.reject(new Error('Open a song first'));
+        var list = Array.prototype.slice.call(files || []);
+        if (!list.length) return Promise.reject(new Error('Choose files first'));
+
+        var jsonFile = null;
+        var audioFile = null;
+        for (var i = 0; i < list.length; i++) {
+            if (!jsonFile && isJson(list[i])) jsonFile = list[i];
+            else if (!audioFile && isAudio(list[i])) audioFile = list[i];
+        }
+        if (!jsonFile && !audioFile) {
+            return Promise.reject(new Error('Choose an audio file, a metadata JSON, or both'));
+        }
+
+        var next = {
+            key: trackKey(keyIds.sbId, keyIds.songId),
+            sb: keyIds.sbId,
+            song: keyIds.songId,
+            meta: track && track.meta ? track.meta : null,
+            audio: track && track.audio ? track.audio : null,
+            audioName: track && track.audioName ? track.audioName : '',
+            audioType: track && track.audioType ? track.audioType : '',
+            updatedAt: Date.now()
+        };
+
+        var read = jsonFile
+            ? readJson(jsonFile).then(function (text) {
+                var parsed;
+                try { parsed = JSON.parse(text); }
+                catch (e) { throw new Error(jsonFile.name + ' is not valid JSON'); }
+                var normalised = SB.normalizeTrackMetadata(parsed);
+                if (!normalised) throw new Error(jsonFile.name + ' has no usable duration');
+                next.meta = normalised;
+            })
+            : Promise.resolve();
+
+        return read.then(function () {
+            if (audioFile) {
+                next.audio = audioFile;
+                next.audioName = audioFile.name;
+                next.audioType = audioFile.type || '';
+            }
+            return SB.idbTrackPut(next);
+        }).then(function () {
+            applyRecord(next);
+            return next;
+        }).catch(function (err) {
+            lastError = err.message;
+            updateUi();
+            throw err;
+        });
+    };
+
+    SB.removeBackingTrack = function () {
+        var keyIds = ids();
+        if (!keyIds) return Promise.resolve();
+        loadToken++;
+        var key = trackKey(keyIds.sbId, keyIds.songId);
+        return SB.idbTrackDelete(key).then(function () {
+            resetAudio();
+            audio = null;
+            track = null;
+            meta = null;
+            lastError = '';
+            updateUi();
+        });
+    };
+
+    function togglePlay() {
+        // In the animated view there is no page scroll, but the track should
+        // still be playable.
+        if (SB.state.chordMode === 'animate' && !SB.state.scrollState.playing) {
+            if (SB.backingPlaying()) SB.pauseBacking();
+            else SB.startBackingPlayback();
+            updateUi();
+            return;
+        }
+        SB.toggleAutoScroll();
+    }
+
+    SB.bindBacking = function () {
+        if (bound) return;
+        var block = SB.$('backingBlock');
+        var load = SB.$('backingLoad');
+        var input = SB.$('backingFile');
+        if (!block || !load || !input) return;
+        bound = true;
+
+        audio = SB.$('backingAudio');
+
+        load.addEventListener('click', function () { input.click(); });
+        input.addEventListener('change', function () {
+            var files = input.files;
+            if (files && files.length) {
+                SB.attachBackingFiles(files).catch(function () { /* status is set */ });
+            }
+            input.value = '';
+        });
+
+        var remove = SB.$('backingRemove');
+        if (remove) {
+            remove.addEventListener('click', function () {
+                SB.removeBackingTrack().catch(function (err) {
+                    lastError = err.message;
+                    updateUi();
+                });
+            });
+        }
+
+        var play = SB.$('backingPlay');
+        if (play) play.addEventListener('click', togglePlay);
+
+        var seek = SB.$('backingSeek');
+        if (seek) {
+            seek.addEventListener('input', function () {
+                if (!audio) return;
+                var duration = isFinite(audio.duration) ? audio.duration : (meta ? meta.duration : 0);
+                if (duration > 0) audio.currentTime = (Number(seek.value) / 1000) * duration;
+                updateTime();
+            });
+        }
+
+        var volume = SB.$('backingVolume');
+        if (volume) {
+            volume.addEventListener('input', function () {
+                if (audio) audio.volume = Number(volume.value) / 100;
+            });
+        }
+
+        if (audio) {
+            audio.addEventListener('play', updateUi);
+            audio.addEventListener('pause', function () {
+                updateUi();
+                if (SB.state.scrollState.playing && SB.pauseAutoScroll) SB.pauseAutoScroll();
+            });
+            audio.addEventListener('timeupdate', updateTime);
+            audio.addEventListener('loadedmetadata', function () {
+                // Without metadata, use the audio's own length so the scroll can
+                // still follow the recording. This is runtime-only and is not
+                // written back over a real metadata file.
+                if (!meta && audio && isFinite(audio.duration) && audio.duration > 0) {
+                    meta = {
+                        duration: audio.duration,
+                        vocalStart: 0,
+                        vocalEnd: audio.duration,
+                        runtime: true
+                    };
+                }
+                updateUi();
+            });
+            audio.addEventListener('ended', function () {
+                updateUi();
+                if (SB.finishAutoScroll) SB.finishAutoScroll();
+            });
+            audio.addEventListener('error', function () {
+                if (!audio.getAttribute('src')) return;
+                lastError = 'This audio file could not be played.';
+                updateUi();
+            });
+        }
+
+        ['dragenter', 'dragover'].forEach(function (type) {
+            block.addEventListener(type, function (event) {
+                event.preventDefault();
+                block.classList.add('dragover');
+            });
+        });
+        ['dragleave', 'drop'].forEach(function (type) {
+            block.addEventListener(type, function (event) {
+                event.preventDefault();
+                block.classList.remove('dragover');
+            });
+        });
+        block.addEventListener('drop', function (event) {
+            var files = event.dataTransfer && event.dataTransfer.files;
+            if (files && files.length) {
+                SB.attachBackingFiles(files).catch(function () { /* status is set */ });
+            }
+        });
+    };
 
 })(window.SB = window.SB || {});
 
@@ -15807,6 +16495,7 @@ button.structure-close,
         // chooser: the old chart is about to be replaced.
         if (SB.gridReset) SB.gridReset();
         SB.stopMetronome();
+        if (SB.stopBacking) SB.stopBacking();
         // Leaving a song closes its structure editor: the working copy belongs
         // to the song that was open.
         if (SB.state.editMode && SB.closeEditor) SB.closeEditor();
@@ -15824,6 +16513,7 @@ button.structure-close,
         SB.applyTextSize();
         SB.loadMetronomeForSong(song);
         SB.loadStrumForSong(song);
+        if (SB.loadBackingForSong) SB.loadBackingForSong(song);
 
         SB.state.transpose = 0;
         SB.updateTransposeLabel();
@@ -15924,6 +16614,7 @@ button.structure-close,
         });
         SB.bindMetronome();
         SB.bindStrum();
+        if (SB.bindBacking) SB.bindBacking();
         SB.applyChordSettings();
         SB.applyChordMode();
         SB.applyNumbers();
@@ -16207,6 +16898,19 @@ button.structure-close,
         }
     }
     var ABOVE_SCROLL_FACTOR = 1.75;
+
+    function trackTiming() {
+        return SB.trackTiming ? SB.trackTiming() : null;
+    }
+    function trackAudio() {
+        return SB.backingAudio ? SB.backingAudio() : null;
+    }
+    function nowMs() {
+        return (window.performance && window.performance.now)
+            ? window.performance.now()
+            : Date.now();
+    }
+
     function scrollDurationMs() {
         // A grid carries its own beat count and tempo, so its transport is
         // derived from that rather than from the song's dur estimate. This is
@@ -16216,9 +16920,20 @@ button.structure-close,
             var gd = SB.gridDurationMs();
             if (gd > 0) return gd / SB.state.scrollSpeed;
         }
+        // A Backline metadata file replaces the song's estimated dur with the
+        // exact recording length and delays the start until the vocal entry.
+        // When the audio is attached the rAF loop reads the audio clock, so
+        // the speed multiplier must not stretch that relationship.
+        var t = trackTiming();
+        if (t) {
+            var span = Math.max(0.001, t.duration - t.start);
+            var speed = trackAudio() ? 1 : SB.state.scrollSpeed;
+            return (span * 1000) / speed;
+        }
         var d = ((SB.state.currentSong && SB.state.currentSong.dur ? SB.state.currentSong.dur : 4) * 60 * 1000) / SB.state.scrollSpeed;
         return SB.state.chordMode === 'above' ? d * ABOVE_SCROLL_FACTOR : d;
     }
+    SB.scrollDurationMs = scrollDurationMs;
     // Pixels per millisecond for the whole sheet at the current speed.
     // Always full-sheet-relative, so it is independent of current position.
     SB.targetVel = function () {
@@ -16227,6 +16942,9 @@ button.structure-close,
         if (SB.state.chordMode === 'animate') return 0;
         var b = SB.scrollBounds();
         if (b <= 0) return 0;
+        // With an audio backing track the page position is derived from the
+        // audio clock in stepScroll(), not integrated from a velocity.
+        if (trackTiming() && trackAudio()) return 0;
         // In grid mode the metronome is the transport: recompute the speed
         // from the audio clock every frame so a dropped frame or a tempo
         // change cannot leave the scroll behind the clicks. -1 is the
@@ -16259,14 +16977,90 @@ button.structure-close,
         if (!SB.state.currentSong || SB.scrollBounds() <= 0) return;
         if (!SB.state.scrollState.started || SB.state.scrollState.finished) freshScrollAnchor();
         else SB.state.scrollState.pos = Math.min(Math.max(window.pageYOffset, 0), SB.scrollBounds());
+
+        SB.state.scrollState.delayUntil = 0;
+        SB.state.scrollState.trackStartY = 0;
+
+        var t = trackTiming();
+        var a = trackAudio();
+        if (t) {
+            if (a) {
+                // The audio clock is the transport; the page follows it in
+                // stepScroll. If the track is at its end, start over.
+                if (SB.startBackingPlayback) SB.startBackingPlayback();
+            } else {
+                // Timing-only metadata: hold at the sheet start through the
+                // intro, then scroll for the remaining track duration.
+                var startY = sheetStartY();
+                SB.state.scrollState.trackStartY = startY;
+                SB.state.scrollState.delayUntil = nowMs() + (t.start * 1000);
+                if (window.pageYOffset < startY) {
+                    window.scrollTo(0, startY);
+                    SB.state.scrollState.pos = startY;
+                }
+            }
+        }
+
         SB.state.scrollState.playing = true;
         SB.state.scrollState.last = 0;
         SB.state.scrollState.lastY = window.pageYOffset;
         SB.state.scrollState.raf = requestAnimationFrame(stepScroll);
         updateScrollBtn();
     }
+    function finishScroll() {
+        SB.state.scrollState.playing = false;
+        SB.state.scrollState.finished = true;
+        if (SB.state.scrollState.raf) cancelAnimationFrame(SB.state.scrollState.raf);
+        SB.state.scrollState.raf = null;
+        SB.state.scrollState.last = 0;
+        SB.state.scrollState.lastY = null;
+        SB.state.scrollState.delayUntil = 0;
+        var max = SB.scrollBounds();
+        SB.state.scrollState.pos = max;
+        window.scrollTo(0, max);
+        updateScrollBtn();
+    }
+    SB.finishAutoScroll = finishScroll;
     function stepScroll(ts) {
         if (!SB.state.scrollState.playing) return;
+
+        var t = trackTiming();
+        var a = trackAudio();
+        if (t && a) {
+            var maxTrack = SB.scrollBounds();
+            var startY = Math.min(sheetStartY(), maxTrack);
+            var time = a.currentTime || 0;
+            var progress = 0;
+            if (time >= t.duration) progress = 1;
+            else if (time > t.start) {
+                progress = (time - t.start) / Math.max(0.001, t.duration - t.start);
+            }
+            var target = startY + progress * Math.max(0, maxTrack - startY);
+            SB.state.scrollState.pos = target;
+            window.scrollTo(0, target);
+            SB.state.scrollState.lastY = window.pageYOffset;
+            if (progress >= 1) {
+                finishScroll();
+                return;
+            }
+            SB.state.scrollState.raf = requestAnimationFrame(stepScroll);
+            return;
+        }
+
+        // Timing-only metadata holds the sheet still until the vocal entry.
+        if (SB.state.scrollState.delayUntil) {
+            if (ts < SB.state.scrollState.delayUntil) {
+                var delayY = SB.state.scrollState.trackStartY || sheetStartY();
+                SB.state.scrollState.pos = delayY;
+                window.scrollTo(0, delayY);
+                SB.state.scrollState.lastY = window.pageYOffset;
+                SB.state.scrollState.last = ts;
+                SB.state.scrollState.raf = requestAnimationFrame(stepScroll);
+                return;
+            }
+            SB.state.scrollState.delayUntil = 0;
+        }
+
         // If the user scrolled manually since the last frame, follow them —
         // resync pos to the real offset, no velocity recomputation needed.
         if (SB.state.scrollState.lastY !== null && Math.abs(window.pageYOffset - SB.state.scrollState.lastY) > 2) {
@@ -16284,11 +17078,7 @@ button.structure-close,
         SB.state.scrollState.lastY = window.pageYOffset;
 
         if (y >= max) {
-            SB.state.scrollState.playing = false;
-            SB.state.scrollState.finished = true;
-            SB.state.scrollState.raf = null;
-            SB.state.scrollState.last = 0;
-            updateScrollBtn();
+            finishScroll();
             return;
         }
         SB.state.scrollState.raf = requestAnimationFrame(stepScroll);
@@ -16299,16 +17089,22 @@ button.structure-close,
         SB.state.scrollState.raf = null;
         SB.state.scrollState.last = 0;
         SB.state.scrollState.lastY = null;
+        SB.state.scrollState.delayUntil = 0;
         updateScrollBtn();
     }
+    SB.pauseAutoScroll = pauseScroll;
+    SB.startAutoScroll = startScroll;
     SB.resetScroll = function (keepPosition) {
         SB.state.scrollState.playing = false;
         if (SB.state.scrollState.raf) cancelAnimationFrame(SB.state.scrollState.raf);
         SB.state.scrollState.raf = null;
         SB.state.scrollState.last = 0;
         SB.state.scrollState.lastY = null;
+        SB.state.scrollState.delayUntil = 0;
+        SB.state.scrollState.trackStartY = 0;
         SB.state.scrollState.started = false;
         SB.state.scrollState.finished = false;
+        if (SB.resetBacking) SB.resetBacking();
         if (!keepPosition) window.scrollTo(0, sheetStartY());
         SB.state.scrollState.pos = Math.min(Math.max(window.pageYOffset, 0), SB.scrollBounds());
         updateScrollBtn();
@@ -16318,8 +17114,12 @@ button.structure-close,
         // was already running is still useful (and applyChordMode does it
         // when the mode switches).
         if (SB.state.chordMode === 'animate' && !SB.state.scrollState.playing) return;
-        if (SB.state.scrollState.playing) pauseScroll();
-        else startScroll();
+        if (SB.state.scrollState.playing) {
+            pauseScroll();
+            if (SB.pauseBacking) SB.pauseBacking();
+        } else {
+            startScroll();
+        }
     }
     function updateScrollBtn() {
         var btn = SB.$('scrollBtn');
@@ -19964,6 +20764,13 @@ button.structure-close,
         scrollState: SB.state.scrollState,
         scrollBounds: SB.scrollBounds,
         targetVel: SB.targetVel,
+        scrollDurationMs: SB.scrollDurationMs,
+        trackTiming: function () { return SB.trackTiming ? SB.trackTiming() : null; },
+        normalizeTrackMetadata: SB.normalizeTrackMetadata,
+        attachBackingFiles: SB.attachBackingFiles,
+        removeBackingTrack: SB.removeBackingTrack,
+        backingMeta: function () { return SB.backingMeta ? SB.backingMeta() : null; },
+        backingPlaying: function () { return SB.backingPlaying ? SB.backingPlaying() : false; },
         metronome: SB.state.metronome,
         defaultBpm: SB.DEFAULT_BPM,
         defaultTime: SB.DEFAULT_TIME,
