@@ -218,6 +218,19 @@ def main():
         time.sleep(0.2)
         ok('pausing the scroll pauses the audio',
            cdp.eval('songbookTest.backingPlaying()') is False)
+
+        # --- pause and resume continues from the same position -----------
+        cdp.eval("document.getElementById('scrollBtn').click()")  # resume
+        time.sleep(0.08)
+        y_resume_start = cdp.eval('window.pageYOffset')
+        time.sleep(0.2)
+        y_resume_mid = cdp.eval('window.pageYOffset')
+        ok('resume continues from pause position (does not reset to top)',
+           y_resume_mid > y_resume_start + 10,
+           'resume %s -> %s' % (y_resume_start, y_resume_mid))
+        cdp.eval("document.getElementById('scrollBtn').click()")  # pause again
+        time.sleep(0.1)
+        ok('second pause stops audio', cdp.eval('songbookTest.backingPlaying()') is False)
         cdp.eval("document.getElementById('scrollReset').click()")
 
         # --- a track left paused mid-song starts the scroll at the top -----
