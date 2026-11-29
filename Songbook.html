@@ -16965,7 +16965,26 @@ button.structure-close,
         return Math.max(0, doc.scrollHeight - window.innerHeight);
     }
     function sheetStartY() {
-        var top = SB.$('sheet').getBoundingClientRect().top + window.pageYOffset - 70;
+        var sheet = SB.$('sheet');
+        if (!sheet) return 0;
+        var offsetTop = sheet.getBoundingClientRect().top + window.pageYOffset;
+
+        // Account for fixed/pinned elements at the top of the viewport so the
+        // first lyric line starts just below them.
+        // Topbar is fixed at 56px (--topbar-h).
+        var pinnedH = 56;
+        // Pinned chord strip sits below the topbar.
+        var strip = SB.$('chordStrip');
+        if (strip && SB.state.chordPin && !strip.hidden) {
+            pinnedH += Math.round(strip.getBoundingClientRect().height);
+        }
+        // Pinned strum row sits below the chord strip (or topbar if no strip).
+        var row = SB.$('strumRow');
+        if (row && SB.state.strumPin && !row.hidden) {
+            pinnedH += Math.round(row.getBoundingClientRect().height);
+        }
+
+        var top = offsetTop - pinnedH;
         return Math.min(Math.max(0, top), SB.scrollBounds());
     }
     function freshScrollAnchor() {
