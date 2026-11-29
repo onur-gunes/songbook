@@ -273,7 +273,26 @@
         return Math.max(0, doc.scrollHeight - window.innerHeight);
     }
     function sheetStartY() {
-        var top = SB.$('sheet').getBoundingClientRect().top + window.pageYOffset - 70;
+        var sheet = SB.$('sheet');
+        if (!sheet) return 0;
+        var offsetTop = sheet.getBoundingClientRect().top + window.pageYOffset;
+
+        // Account for fixed/pinned elements at the top of the viewport so the
+        // first lyric line starts just below them.
+        // Topbar is fixed at 56px (--topbar-h).
+        var pinnedH = 56;
+        // Pinned chord strip sits below the topbar.
+        var strip = SB.$('chordStrip');
+        if (strip && SB.state.chordPin && !strip.hidden) {
+            pinnedH += Math.round(strip.getBoundingClientRect().height);
+        }
+        // Pinned strum row sits below the chord strip (or topbar if no strip).
+        var row = SB.$('strumRow');
+        if (row && SB.state.strumPin && !row.hidden) {
+            pinnedH += Math.round(row.getBoundingClientRect().height);
+        }
+
+        var top = offsetTop - pinnedH;
         return Math.min(Math.max(0, top), SB.scrollBounds());
     }
     function freshScrollAnchor() {
@@ -283,7 +302,8 @@
     }
     function startScroll() {
         if (!SB.state.currentSong || SB.scrollBounds() <= 0) return;
-        if (!SB.state.scrollState.started || SB.state.scrollState.finished) freshScrollAnchor();
+        var isFreshStart = !SB.state.scrollState.started || SB.state.scrollState.finished;
+        if (isFreshStart) freshScrollAnchor();
         else SB.state.scrollState.pos = Math.min(Math.max(window.pageYOffset, 0), SB.scrollBounds());
 
         SB.state.scrollState.delayUntil = 0;
@@ -294,10 +314,11 @@
         if (t) {
             if (a) {
                 // The audio clock is the transport; the page follows it in
-                // stepScroll. Start the track from the beginning so the scroll
-                // starts at the top of the song rather than jumping to wherever
-                // a previously-played track was left paused.
-                a.currentTime = 0;
+                // stepScroll. On a fresh start, reset the track so the scroll
+                // begins at the top of the song rather than jumping to wherever
+                // a previously-played track was left paused. On resume (pause/
+                // continue), keep the current position.
+                if (isFreshStart) a.currentTime = 0;
                 if (SB.startBackingPlayback) SB.startBackingPlayback();
             } else {
                 // Timing-only metadata: hold at the sheet start through the
