@@ -219,6 +219,27 @@ def main():
         ok('pausing the scroll pauses the audio',
            cdp.eval('songbookTest.backingPlaying()') is False)
         cdp.eval("document.getElementById('scrollReset').click()")
+
+        # --- a track left paused mid-song starts the scroll at the top -----
+        cdp.eval("document.getElementById('sheet').style.paddingBottom = '1400px'")
+        cdp.eval("window.scrollTo(0, 0)")
+        cdp.eval("document.getElementById('scrollBtn').click()")
+        time.sleep(0.08)
+        y_fresh = cdp.eval('window.pageYOffset')
+        cdp.eval("document.getElementById('scrollBtn').click()")
+        time.sleep(0.1)
+        cdp.eval("document.getElementById('scrollReset').click()")
+        # Simulate a backing track left paused part-way through the song.
+        cdp.eval("document.getElementById('backingAudio').currentTime = 1.0")
+        cdp.eval("window.scrollTo(0, 0)")
+        cdp.eval("document.getElementById('scrollBtn').click()")
+        time.sleep(0.08)
+        y_midtrack = cdp.eval('window.pageYOffset')
+        ok('mid-track scroll starts at the top of the song',
+           abs(y_midtrack - y_fresh) < 10,
+           'mid-track %s vs fresh top %s' % (y_midtrack, y_fresh))
+        cdp.eval("document.getElementById('scrollBtn').click()")
+        cdp.eval("document.getElementById('scrollReset').click()")
         cdp.eval("document.getElementById('sheet').style.paddingBottom = ''")
         prev_duration = cdp.eval('songbookTest.trackTiming().duration')
 
