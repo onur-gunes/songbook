@@ -32,6 +32,7 @@
         // chooser: the old chart is about to be replaced.
         if (SB.gridReset) SB.gridReset();
         SB.stopMetronome();
+        if (SB.stopBacking) SB.stopBacking();
         // Leaving a song closes its structure editor: the working copy belongs
         // to the song that was open.
         if (SB.state.editMode && SB.closeEditor) SB.closeEditor();
@@ -49,6 +50,7 @@
         SB.applyTextSize();
         SB.loadMetronomeForSong(song);
         SB.loadStrumForSong(song);
+        if (SB.loadBackingForSong) SB.loadBackingForSong(song);
 
         SB.state.transpose = 0;
         SB.updateTransposeLabel();
@@ -149,6 +151,7 @@
         });
         SB.bindMetronome();
         SB.bindStrum();
+        if (SB.bindBacking) SB.bindBacking();
         SB.applyChordSettings();
         SB.applyChordMode();
         SB.applyNumbers();
