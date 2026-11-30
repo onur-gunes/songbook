@@ -360,6 +360,31 @@
 
         <div id="sheet" class="sheet" tabindex="0" aria-label="Chord sheet"></div>
 
+        <section id="backingBlock" class="backing-block" aria-labelledby="backingTitle">
+            <div class="backing-head">
+                <h2 id="backingTitle" class="section-title">Backing track</h2>
+                <span id="backingStatus" class="backing-status" role="status" aria-live="polite">Optional</span>
+            </div>
+            <p id="backingHint" class="backing-hint">Load a Backline mix and its metadata JSON. The JSON sets the vocal entry and exact duration.</p>
+            <p id="backingTiming" class="backing-timing" hidden></p>
+            <div id="backingTransport" class="backing-transport" hidden>
+                <button id="backingPlay" class="backing-play" type="button" aria-label="Play backing track">▶</button>
+                <span id="backingTime" class="backing-time" aria-live="off">0:00 / 0:00</span>
+                <input id="backingSeek" class="backing-seek" type="range" min="0" max="1000" value="0"
+                       aria-label="Seek backing track" />
+                <label class="backing-volume">
+                    <span class="sr-only">Backing track volume</span>
+                    <input id="backingVolume" type="range" min="0" max="100" value="100" aria-label="Backing track volume" />
+                </label>
+            </div>
+            <div class="backing-actions">
+                <button id="backingLoad" class="pill-btn" type="button">Load files</button>
+                <button id="backingRemove" class="pill-btn" type="button" hidden>Remove</button>
+                <input id="backingFile" type="file" accept="audio/*,application/json,.json" multiple hidden />
+            </div>
+            <audio id="backingAudio" preload="metadata"></audio>
+        </section>
+
         <section class="notes-block">
             <h2 class="section-title">My notes</h2>
             <textarea id="notesBox" rows="4" placeholder="Personal notes for this song..."></textarea>
@@ -807,6 +832,7 @@
 <script src="js/theme.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/idb.js"></script>
+<script src="js/backing.js"></script>
 <script src="js/songbooks.js"></script>
 <script src="js/sections.js"></script>
 <script src="js/personal.js"></script>

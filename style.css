@@ -2958,6 +2958,107 @@ body.pattern-open { overflow: hidden; }
     }
 }
 
+/* backing track */
+
+.backing-block {
+    margin-top: 26px;
+    padding: 14px 16px 16px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+}
+
+.backing-block.dragover {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+
+.backing-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.backing-status {
+    color: var(--muted);
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.backing-status.is-ready { color: var(--easy); }
+.backing-status.is-error { color: var(--hard); }
+
+.backing-hint {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 0.82rem;
+    line-height: 1.45;
+}
+
+.backing-timing {
+    margin: 8px 0 0;
+    color: var(--text);
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.backing-transport {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.backing-play {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid var(--line);
+    background: var(--surface-2);
+    color: var(--text);
+    cursor: pointer;
+    font-size: 0.95rem;
+    line-height: 1;
+}
+
+.backing-play:hover { border-color: var(--accent); color: var(--accent); }
+.backing-play:disabled { opacity: 0.45; cursor: default; }
+
+.backing-time {
+    min-width: 82px;
+    color: var(--muted);
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.backing-seek {
+    flex: 1 1 160px;
+    min-width: 120px;
+    accent-color: var(--accent);
+}
+
+.backing-volume {
+    display: flex;
+    align-items: center;
+    width: 84px;
+}
+
+.backing-volume input { width: 100%; accent-color: var(--accent); }
+
+.backing-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+#backingAudio { display: none; }
+
 /* notes */
 
 .notes-block { margin-top: 26px; }

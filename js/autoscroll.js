@@ -206,6 +206,19 @@
         }
     }
     var ABOVE_SCROLL_FACTOR = 1.75;
+
+    function trackTiming() {
+        return SB.trackTiming ? SB.trackTiming() : null;
+    }
+    function trackAudio() {
+        return SB.backingAudio ? SB.backingAudio() : null;
+    }
+    function nowMs() {
+        return (window.performance && window.performance.now)
+            ? window.performance.now()
+            : Date.now();
+    }
+
     function scrollDurationMs() {
         // A grid carries its own beat count and tempo, so its transport is
         // derived from that rather than from the song's dur estimate. This is
@@ -215,9 +228,20 @@
             var gd = SB.gridDurationMs();
             if (gd > 0) return gd / SB.state.scrollSpeed;
         }
+        // A Backline metadata file replaces the song's estimated dur with the
+        // exact recording length and delays the start until the vocal entry.
+        // When the audio is attached the rAF loop reads the audio clock, so
+        // the speed multiplier must not stretch that relationship.
+        var t = trackTiming();
+        if (t) {
+            var span = Math.max(0.001, t.duration - t.start);
+            var speed = trackAudio() ? 1 : SB.state.scrollSpeed;
+            return (span * 1000) / speed;
+        }
         var d = ((SB.state.currentSong && SB.state.currentSong.dur ? SB.state.currentSong.dur : 4) * 60 * 1000) / SB.state.scrollSpeed;
         return SB.state.chordMode === 'above' ? d * ABOVE_SCROLL_FACTOR : d;
     }
+    SB.scrollDurationMs = scrollDurationMs;
     // Pixels per millisecond for the whole sheet at the current speed.
     // Always full-sheet-relative, so it is independent of current position.
     SB.targetVel = function () {
@@ -226,6 +250,9 @@
         if (SB.state.chordMode === 'animate') return 0;
         var b = SB.scrollBounds();
         if (b <= 0) return 0;
+        // With an audio backing track the page position is derived from the
+        // audio clock in stepScroll(), not integrated from a velocity.
+        if (trackTiming() && trackAudio()) return 0;
         // In grid mode the metronome is the transport: recompute the speed
         // from the audio clock every frame so a dropped frame or a tempo
         // change cannot leave the scroll behind the clicks. -1 is the
@@ -246,7 +273,26 @@
         return Math.max(0, doc.scrollHeight - window.innerHeight);
     }
     function sheetStartY() {
-        var top = SB.$('sheet').getBoundingClientRect().top + window.pageYOffset - 70;
+        var sheet = SB.$('sheet');
+        if (!sheet) return 0;
+        var offsetTop = sheet.getBoundingClientRect().top + window.pageYOffset;
+
+        // Account for fixed/pinned elements at the top of the viewport so the
+        // first lyric line starts just below them.
+        // Topbar is fixed at 56px (--topbar-h).
+        var pinnedH = 56;
+        // Pinned chord strip sits below the topbar.
+        var strip = SB.$('chordStrip');
+        if (strip && SB.state.chordPin && !strip.hidden) {
+            pinnedH += Math.round(strip.getBoundingClientRect().height);
+        }
+        // Pinned strum row sits below the chord strip (or topbar if no strip).
+        var row = SB.$('strumRow');
+        if (row && SB.state.strumPin && !row.hidden) {
+            pinnedH += Math.round(row.getBoundingClientRect().height);
+        }
+
+        var top = offsetTop - pinnedH;
         return Math.min(Math.max(0, top), SB.scrollBounds());
     }
     function freshScrollAnchor() {
@@ -256,16 +302,97 @@
     }
     function startScroll() {
         if (!SB.state.currentSong || SB.scrollBounds() <= 0) return;
-        if (!SB.state.scrollState.started || SB.state.scrollState.finished) freshScrollAnchor();
+        var isFreshStart = !SB.state.scrollState.started || SB.state.scrollState.finished;
+        if (isFreshStart) freshScrollAnchor();
         else SB.state.scrollState.pos = Math.min(Math.max(window.pageYOffset, 0), SB.scrollBounds());
+
+        SB.state.scrollState.delayUntil = 0;
+        SB.state.scrollState.trackStartY = 0;
+
+        var t = trackTiming();
+        var a = trackAudio();
+        if (t) {
+            if (a) {
+                // The audio clock is the transport; the page follows it in
+                // stepScroll. On a fresh start, reset the track so the scroll
+                // begins at the top of the song rather than jumping to wherever
+                // a previously-played track was left paused. On resume (pause/
+                // continue), keep the current position.
+                if (isFreshStart) a.currentTime = 0;
+                if (SB.startBackingPlayback) SB.startBackingPlayback();
+            } else {
+                // Timing-only metadata: hold at the sheet start through the
+                // intro, then scroll for the remaining track duration.
+                var startY = sheetStartY();
+                SB.state.scrollState.trackStartY = startY;
+                SB.state.scrollState.delayUntil = nowMs() + (t.start * 1000);
+                if (window.pageYOffset < startY) {
+                    window.scrollTo(0, startY);
+                    SB.state.scrollState.pos = startY;
+                }
+            }
+        }
+
         SB.state.scrollState.playing = true;
         SB.state.scrollState.last = 0;
         SB.state.scrollState.lastY = window.pageYOffset;
         SB.state.scrollState.raf = requestAnimationFrame(stepScroll);
         updateScrollBtn();
     }
+    function finishScroll() {
+        SB.state.scrollState.playing = false;
+        SB.state.scrollState.finished = true;
+        if (SB.state.scrollState.raf) cancelAnimationFrame(SB.state.scrollState.raf);
+        SB.state.scrollState.raf = null;
+        SB.state.scrollState.last = 0;
+        SB.state.scrollState.lastY = null;
+        SB.state.scrollState.delayUntil = 0;
+        var max = SB.scrollBounds();
+        SB.state.scrollState.pos = max;
+        window.scrollTo(0, max);
+        updateScrollBtn();
+    }
+    SB.finishAutoScroll = finishScroll;
     function stepScroll(ts) {
         if (!SB.state.scrollState.playing) return;
+
+        var t = trackTiming();
+        var a = trackAudio();
+        if (t && a) {
+            var maxTrack = SB.scrollBounds();
+            var startY = Math.min(sheetStartY(), maxTrack);
+            var time = a.currentTime || 0;
+            var progress = 0;
+            if (time >= t.duration) progress = 1;
+            else if (time > t.start) {
+                progress = (time - t.start) / Math.max(0.001, t.duration - t.start);
+            }
+            var target = startY + progress * Math.max(0, maxTrack - startY);
+            SB.state.scrollState.pos = target;
+            window.scrollTo(0, target);
+            SB.state.scrollState.lastY = window.pageYOffset;
+            if (progress >= 1) {
+                finishScroll();
+                return;
+            }
+            SB.state.scrollState.raf = requestAnimationFrame(stepScroll);
+            return;
+        }
+
+        // Timing-only metadata holds the sheet still until the vocal entry.
+        if (SB.state.scrollState.delayUntil) {
+            if (ts < SB.state.scrollState.delayUntil) {
+                var delayY = SB.state.scrollState.trackStartY || sheetStartY();
+                SB.state.scrollState.pos = delayY;
+                window.scrollTo(0, delayY);
+                SB.state.scrollState.lastY = window.pageYOffset;
+                SB.state.scrollState.last = ts;
+                SB.state.scrollState.raf = requestAnimationFrame(stepScroll);
+                return;
+            }
+            SB.state.scrollState.delayUntil = 0;
+        }
+
         // If the user scrolled manually since the last frame, follow them —
         // resync pos to the real offset, no velocity recomputation needed.
         if (SB.state.scrollState.lastY !== null && Math.abs(window.pageYOffset - SB.state.scrollState.lastY) > 2) {
@@ -283,11 +410,7 @@
         SB.state.scrollState.lastY = window.pageYOffset;
 
         if (y >= max) {
-            SB.state.scrollState.playing = false;
-            SB.state.scrollState.finished = true;
-            SB.state.scrollState.raf = null;
-            SB.state.scrollState.last = 0;
-            updateScrollBtn();
+            finishScroll();
             return;
         }
         SB.state.scrollState.raf = requestAnimationFrame(stepScroll);
@@ -298,16 +421,22 @@
         SB.state.scrollState.raf = null;
         SB.state.scrollState.last = 0;
         SB.state.scrollState.lastY = null;
+        SB.state.scrollState.delayUntil = 0;
         updateScrollBtn();
     }
+    SB.pauseAutoScroll = pauseScroll;
+    SB.startAutoScroll = startScroll;
     SB.resetScroll = function (keepPosition) {
         SB.state.scrollState.playing = false;
         if (SB.state.scrollState.raf) cancelAnimationFrame(SB.state.scrollState.raf);
         SB.state.scrollState.raf = null;
         SB.state.scrollState.last = 0;
         SB.state.scrollState.lastY = null;
+        SB.state.scrollState.delayUntil = 0;
+        SB.state.scrollState.trackStartY = 0;
         SB.state.scrollState.started = false;
         SB.state.scrollState.finished = false;
+        if (SB.resetBacking) SB.resetBacking();
         if (!keepPosition) window.scrollTo(0, sheetStartY());
         SB.state.scrollState.pos = Math.min(Math.max(window.pageYOffset, 0), SB.scrollBounds());
         updateScrollBtn();
@@ -317,8 +446,12 @@
         // was already running is still useful (and applyChordMode does it
         // when the mode switches).
         if (SB.state.chordMode === 'animate' && !SB.state.scrollState.playing) return;
-        if (SB.state.scrollState.playing) pauseScroll();
-        else startScroll();
+        if (SB.state.scrollState.playing) {
+            pauseScroll();
+            if (SB.pauseBacking) SB.pauseBacking();
+        } else {
+            startScroll();
+        }
     }
     function updateScrollBtn() {
         var btn = SB.$('scrollBtn');

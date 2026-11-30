@@ -71,7 +71,8 @@ creates `SB.state`) and `app.js` last (it runs `init()`).
 | `js/core.js` | Helpers (`$`, `el`, `lsGet`/`lsSet`), storage keys, and the shared `SB.state` container |
 | `js/theme.js` | Light/dark theme and the songbook brand logo |
 | `js/ui.js` | The optional song-tool disclosure, its keep-open preference, and the songbook popover menu |
-| `js/idb.js` | IndexedDB persistence for imported songbooks |
+| `js/idb.js` | IndexedDB persistence for imported songbooks and per-song backing tracks |
+| `js/backing.js` | Optional per-song audio + Backline metadata, playback, and the timing the auto-scroll follows |
 | `js/songbooks.js` | Songbook normalisation/validation, indexing, active songbook |
 | `js/personal.js` | Favourites, per-song notes, recently played |
 | `js/instrument.js` | Ukulele/guitar selection |
@@ -168,6 +169,10 @@ attached to `SB`.
 - Auto-scroll timed to each song's duration (0.2×–3.0×), play/reset, per-song
   speed, notes (autosaved to `localStorage`), dark mode, keyboard shortcuts
   (`/` search, `Space` scroll, `←`/`→` songs, `Esc` back).
+- **Backing track** — load a Backline mix and its metadata JSON per song. The
+  metadata supplies the exact recording duration and vocal entry, so the
+  scroll waits through the intro and follows the audio clock; audio-only and
+  metadata-only are both supported. See [Backing tracks](#backing-tracks).
 - **Metronome** — clicks at the song's `bpm`, accenting beat 1 according to
   `time`. Adjust the tempo and it is remembered for that song; the ↺ button
   next to the stepper drops that override and returns to the song's documented
@@ -282,6 +287,48 @@ Export works for bundled and imported songbooks alike; a bundled book stays
 read-only in the app — export is how its content leaves the app. Authored songs
 keep their `chordpro` field in both the song and songbook downloads, so an
 exported file can be re-imported and edited from source again.
+
+## Backing tracks
+
+The **Backing track** block under the sheet takes an optional audio file and an
+optional metadata JSON produced by [Backline](https://onur-gunes.github.io/backline/).
+Both are stored in IndexedDB, per song, so they survive reloads and work
+offline. Load them together or separately:
+
+- **Audio only** — the player works and the scroll follows the audio's own
+  duration from the start. No vocal entry is known, so an intro is not skipped.
+- **Metadata only** — the scroll waits for `vocalStart` and then runs for
+  `duration - vocalStart`, which is enough to practise without the recording.
+- **Both** — the page follows the audio clock. It holds on the sheet through
+  the intro, starts moving at `vocalStart`, and reaches the end with the track.
+  The scroll-speed controls are disabled while audio is attached because the
+  recording is the clock.
+
+Backline writes the metadata beside every export. Its format is:
+
+```json
+{
+  "format": "backline.songbook",
+  "version": 1,
+  "title": "Harbour Lights",
+  "audio": "backing-20261129-185804-1ab1e9.mp3",
+  "duration": 213.456,
+  "vocalStart": 8.213,
+  "vocalEnd": 205.32,
+  "vocalConfidence": 0.82,
+  "sampleRate": 44100,
+  "model": "htdemucs_6s",
+  "createdAt": "2026-11-29T18:58:04+00:00"
+}
+```
+
+`duration`, `vocalStart` and `vocalEnd` are seconds. `vocalStart` may be
+`null` when Backline found no vocals; the app then treats the start as 0 and
+uses the full duration. The loader also accepts the snake_case spellings
+(`vocal_start`, `vocal_end`, `vocal_confidence`) and ignores extra fields, so
+the metadata file is a small, forgiving interface rather than a second
+songbook format. Backing tracks are personal data: they are not part of the
+songbook JSON export.
 
 ## Import from a URL
 

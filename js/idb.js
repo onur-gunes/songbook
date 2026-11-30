@@ -17,10 +17,13 @@
         if (dbPromise) return dbPromise;
         dbPromise = new Promise(function (res, rej) {
             if (!window.indexedDB) { rej(new Error('no indexedDB')); return; }
-            var req = window.indexedDB.open(SB.NS, 1);
+            // v2 adds the per-song backing-track store. The songbooks store is
+            // unchanged, so an existing v1 database upgrades in place.
+            var req = window.indexedDB.open(SB.NS, 2);
             req.onupgradeneeded = function () {
                 var db = req.result;
                 if (!db.objectStoreNames.contains('songbooks')) db.createObjectStore('songbooks', { keyPath: 'id' });
+                if (!db.objectStoreNames.contains('tracks')) db.createObjectStore('tracks', { keyPath: 'key' });
             };
             req.onsuccess = function () {
                 var db = req.result;
@@ -77,6 +80,35 @@
                 tx.onabort = function () { rej(txError(tx)); };
             });
         });
+    }
+
+    /* ---------------- IndexedDB (per-song backing tracks) ---------------- */
+
+    /* One record per song, keyed by the composite "sbId\0songId" used for
+     * favourites and notes. Audio is stored as a Blob; it can be a few
+     * megabytes, which is why it lives here rather than in localStorage. */
+    function trackOp(mode, action) {
+        return idbOpen().then(function (db) {
+            return new Promise(function (res, rej) {
+                var result;
+                var tx = db.transaction('tracks', mode);
+                var req = action(tx.objectStore('tracks'));
+                if (req) req.onsuccess = function () { result = req.result; };
+                tx.oncomplete = function () { res(result); };
+                tx.onerror = function () { rej(txError(tx)); };
+                tx.onabort = function () { rej(txError(tx)); };
+            });
+        });
+    }
+
+    SB.idbTrackGet = function (key) {
+        return trackOp('readonly', function (store) { return store.get(key); });
+    }
+    SB.idbTrackPut = function (record) {
+        return trackOp('readwrite', function (store) { return store.put(record); });
+    }
+    SB.idbTrackDelete = function (key) {
+        return trackOp('readwrite', function (store) { return store.delete(key); });
     }
 
 })(window.SB = window.SB || {});
