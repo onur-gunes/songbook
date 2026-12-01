@@ -242,13 +242,13 @@
         return SB.state.chordMode === 'above' ? d * ABOVE_SCROLL_FACTOR : d;
     }
     SB.scrollDurationMs = scrollDurationMs;
-    // Pixels per millisecond for the whole sheet at the current speed.
-    // Always full-sheet-relative, so it is independent of current position.
+    // Pixels per millisecond from the top of the page to the end of the sheet
+    // at the current speed. Independent of the current position.
     SB.targetVel = function () {
         // The animated view changes content in place; moving the page would
         // defeat the whole point (and hide the stage).
         if (SB.state.chordMode === 'animate') return 0;
-        var b = SB.scrollBounds();
+        var b = SB.scrollEndY();
         if (b <= 0) return 0;
         // With an audio backing track the page position is derived from the
         // audio clock in stepScroll(), not integrated from a velocity.
@@ -272,6 +272,29 @@
         var doc = document.documentElement;
         return Math.max(0, doc.scrollHeight - window.innerHeight);
     }
+    /* Where auto-scroll stops: the bottom of the sheet, not the bottom of the
+     * page. The backing-track, notes and export panels sit below the sheet, so
+     * scrolling to the document end leaves the last lyric line far above the
+     * viewport and parks the page on empty space. */
+    var SHEET_END_GAP = 16;
+    function sheetEndGap() {
+        // Leave room for the floating scroll control as well: it is fixed to
+        // the bottom-right, and a last line flush with the viewport bottom
+        // would sit behind it.
+        var control = SB.$('scrollControl');
+        if (control && !control.hidden && control.getClientRects().length) {
+            var top = control.getBoundingClientRect().top;
+            return Math.max(SHEET_END_GAP, window.innerHeight - top + SHEET_END_GAP);
+        }
+        return SHEET_END_GAP;
+    }
+    SB.scrollEndY = function () {
+        var sheet = SB.$('sheet');
+        if (!sheet) return SB.scrollBounds();
+        var sheetBottom = sheet.getBoundingClientRect().bottom + window.pageYOffset;
+        var end = sheetBottom + sheetEndGap() - window.innerHeight;
+        return Math.min(SB.scrollBounds(), Math.max(0, end));
+    }
     function sheetStartY() {
         var sheet = SB.$('sheet');
         if (!sheet) return 0;
@@ -293,18 +316,18 @@
         }
 
         var top = offsetTop - pinnedH;
-        return Math.min(Math.max(0, top), SB.scrollBounds());
+        return Math.min(Math.max(0, top), SB.scrollEndY());
     }
     function freshScrollAnchor() {
-        SB.state.scrollState.pos = Math.min(Math.max(window.pageYOffset, 0), SB.scrollBounds());
+        SB.state.scrollState.pos = Math.min(Math.max(window.pageYOffset, 0), SB.scrollEndY());
         SB.state.scrollState.started = true;
         SB.state.scrollState.finished = false;
     }
     function startScroll() {
-        if (!SB.state.currentSong || SB.scrollBounds() <= 0) return;
+        if (!SB.state.currentSong || SB.scrollEndY() <= 0) return;
         var isFreshStart = !SB.state.scrollState.started || SB.state.scrollState.finished;
         if (isFreshStart) freshScrollAnchor();
-        else SB.state.scrollState.pos = Math.min(Math.max(window.pageYOffset, 0), SB.scrollBounds());
+        else SB.state.scrollState.pos = Math.min(Math.max(window.pageYOffset, 0), SB.scrollEndY());
 
         SB.state.scrollState.delayUntil = 0;
         SB.state.scrollState.trackStartY = 0;
@@ -347,7 +370,7 @@
         SB.state.scrollState.last = 0;
         SB.state.scrollState.lastY = null;
         SB.state.scrollState.delayUntil = 0;
-        var max = SB.scrollBounds();
+        var max = SB.scrollEndY();
         SB.state.scrollState.pos = max;
         window.scrollTo(0, max);
         updateScrollBtn();
@@ -359,7 +382,7 @@
         var t = trackTiming();
         var a = trackAudio();
         if (t && a) {
-            var maxTrack = SB.scrollBounds();
+            var maxTrack = SB.scrollEndY();
             var startY = Math.min(sheetStartY(), maxTrack);
             var time = a.currentTime || 0;
             var progress = 0;
@@ -402,14 +425,17 @@
         var dt = Math.min(ts - SB.state.scrollState.last, 100);
         SB.state.scrollState.last = ts;
 
-        var max = SB.scrollBounds();
+        var max = SB.scrollEndY();
         SB.state.scrollState.pos += SB.targetVel() * dt;
         if (SB.state.scrollState.pos > max) SB.state.scrollState.pos = max;
         var y = SB.state.scrollState.pos;
         window.scrollTo(0, y);
         SB.state.scrollState.lastY = window.pageYOffset;
 
-        if (y >= max) {
+        // The end target is measured from the sheet and can be fractional,
+        // while scrollTo lands on a whole pixel. Treat the last pixel as the
+        // end or the loop would keep re-requesting frames without advancing.
+        if (y >= max - 1) {
             finishScroll();
             return;
         }
@@ -438,7 +464,7 @@
         SB.state.scrollState.finished = false;
         if (SB.resetBacking) SB.resetBacking();
         if (!keepPosition) window.scrollTo(0, sheetStartY());
-        SB.state.scrollState.pos = Math.min(Math.max(window.pageYOffset, 0), SB.scrollBounds());
+        SB.state.scrollState.pos = Math.min(Math.max(window.pageYOffset, 0), SB.scrollEndY());
         updateScrollBtn();
     }
     SB.toggleAutoScroll = function () {
