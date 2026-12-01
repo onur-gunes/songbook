@@ -343,6 +343,27 @@ async function main() {
     $('scrollReset').click(); await wait(50);
     $('sheet').style.paddingBottom = sheetPad;
 
+    // 12b2. auto-scroll stops at the last line of the sheet, not at the
+    // document end. Below the lyrics sit the backing, notes and export panels
+    // and the footer, so the old bound parked the page on empty space.
+    $('sheet').style.paddingBottom = '1600px';
+    win().scrollTo(0, 0); await wait(50);
+    $('scrollBtn').click(); await wait(100);
+    const endY = win().songbookTest.scrollEndY();
+    const pageMax = win().songbookTest.scrollBounds();
+    ok('scroll end is above the page bottom', endY < pageMax - 500, 'end=' + endY + ' page=' + pageMax);
+    win().songbookTest.scrollState.pos = endY - 0.5;
+    await wait(150);
+    ok('auto-scroll finishes at the sheet end', Math.abs(win().pageYOffset - endY) <= 2, 'y=' + win().pageYOffset + ' end=' + endY);
+    const sheetBottom = $('sheet').getBoundingClientRect().bottom;
+    const controlTop = $('scrollControl').getBoundingClientRect().top;
+    ok('last lyric line stops above the floating controls',
+        sheetBottom <= controlTop && controlTop - sheetBottom < 40,
+        'bottom=' + sheetBottom + ' control=' + controlTop);
+    ok('scroll finished state', scrollLabel() === 'Start auto-scroll', scrollLabel());
+    $('scrollReset').click(); await wait(50);
+    $('sheet').style.paddingBottom = sheetPad;
+
     // 12c. speed stepper: fine-grained control with clamps
     const s0 = parseFloat($('speedValue').textContent);
     ok('speed initial parses', !isNaN(s0), $('speedValue').textContent);

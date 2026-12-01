@@ -178,6 +178,7 @@
         chordSvg: chordSvg,
         scrollState: SB.state.scrollState,
         scrollBounds: SB.scrollBounds,
+        scrollEndY: SB.scrollEndY,
         targetVel: SB.targetVel,
         scrollDurationMs: SB.scrollDurationMs,
         trackTiming: function () { return SB.trackTiming ? SB.trackTiming() : null; },
