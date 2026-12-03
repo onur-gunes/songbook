@@ -159,7 +159,9 @@ def main():
            abs(y_during_intro - y_start) < 5, '%s -> %s' % (y_start, y_during_intro))
         ok('timing-only scroll starts after the intro', y_after_intro > y_during_intro + 20,
            '%s -> %s' % (y_during_intro, y_after_intro))
-        time.sleep(1.0)
+        deadline = time.time() + 4
+        while time.time() < deadline and cdp.eval('songbookTest.scrollState.playing') is True:
+            time.sleep(0.1)
         timing_end = cdp.eval('songbookTest.scrollEndY()')
         timing_page = cdp.eval('songbookTest.scrollBounds()')
         y_timing_end = cdp.eval('window.pageYOffset')
@@ -244,7 +246,10 @@ def main():
         # --- the audio clock stops at the last lyric line, not the page end --
         cdp.eval("document.getElementById('scrollBtn').click()")  # resume
         cdp.eval("document.getElementById('backingAudio').currentTime = 1.85")
-        time.sleep(0.45)
+        deadline = time.time() + 4
+        while time.time() < deadline and cdp.eval('songbookTest.backingPlaying()') is True:
+            time.sleep(0.1)
+        time.sleep(0.1)
         sheet_end = cdp.eval('songbookTest.scrollEndY()')
         page_max = cdp.eval('songbookTest.scrollBounds()')
         y_end = cdp.eval('window.pageYOffset')
