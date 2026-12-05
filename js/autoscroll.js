@@ -250,9 +250,10 @@
         if (SB.state.chordMode === 'animate') return 0;
         var b = SB.scrollEndY();
         if (b <= 0) return 0;
+        var t = trackTiming();
         // With an audio backing track the page position is derived from the
         // audio clock in stepScroll(), not integrated from a velocity.
-        if (trackTiming() && trackAudio()) return 0;
+        if (t && trackAudio()) return 0;
         // In grid mode the metronome is the transport: recompute the speed
         // from the audio clock every frame so a dropped frame or a tempo
         // change cannot leave the scroll behind the clicks. -1 is the
@@ -266,7 +267,12 @@
             }
         }
         var d = scrollDurationMs();
-        return d > 0 ? b / d : 0;
+        if (d <= 0) return 0;
+        // Metadata-only backing waits at the sheet top through the intro, so
+        // its remaining distance is shorter than the whole page-to-sheet-end
+        // range; use that distance or it would finish before the track does.
+        var from = t ? (SB.state.scrollState.trackStartY || 0) : 0;
+        return Math.max(0, b - from) / d;
     }
     SB.scrollBounds = function () {
         var doc = document.documentElement;
@@ -324,7 +330,12 @@
         SB.state.scrollState.finished = false;
     }
     function startScroll() {
-        if (!SB.state.currentSong || SB.scrollEndY() <= 0) return;
+        if (!SB.state.currentSong) return;
+        var t = trackTiming();
+        var a = trackAudio();
+        // A backing track can still play when the sheet fits entirely on
+        // screen and there is no page distance to scroll.
+        if (SB.scrollEndY() <= 0 && !(t && a)) return;
         var isFreshStart = !SB.state.scrollState.started || SB.state.scrollState.finished;
         if (isFreshStart) freshScrollAnchor();
         else SB.state.scrollState.pos = Math.min(Math.max(window.pageYOffset, 0), SB.scrollEndY());
@@ -332,8 +343,6 @@
         SB.state.scrollState.delayUntil = 0;
         SB.state.scrollState.trackStartY = 0;
 
-        var t = trackTiming();
-        var a = trackAudio();
         if (t) {
             if (a) {
                 // The audio clock is the transport; the page follows it in
