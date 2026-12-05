@@ -330,6 +330,12 @@ did not before anything is stored. Existing backing tracks for matched songs
 are replaced; songs without a confident match are left untouched and named in
 the summary.
 
+Reading a large folder and writing dozens of audio blobs takes a while, so a
+blocking progress panel covers the page while it runs. It shows a spinner, says
+what phase the import is in, and counts through the tracks as they are saved.
+The tab is held open by a leave prompt until the import finishes, so an
+accidental reload or close cannot leave a song with metadata but no audio.
+
 Backline writes the metadata beside every export. Its format is:
 
 ```json
