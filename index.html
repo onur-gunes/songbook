@@ -830,6 +830,21 @@
     </div>
 </div>
 
+<!-- Reading a folder and storing dozens of audio blobs can take a while.
+     This blocking panel keeps the app from looking frozen, and beforeunload
+     in js/backing.js asks before closing the tab mid-import. -->
+<div id="busyOverlay" class="busy-overlay" hidden>
+    <div class="busy-panel" role="status" aria-live="polite" aria-atomic="true">
+        <div class="busy-spinner" aria-hidden="true"></div>
+        <h2 id="busyTitle" class="busy-title">Loading backing tracks…</h2>
+        <p id="busyMessage" class="busy-message">Keep this tab open.</p>
+        <div id="busyProgress" class="busy-progress" hidden aria-hidden="true">
+            <div id="busyBar" class="busy-bar"></div>
+        </div>
+        <p id="busyCount" class="busy-count"></p>
+    </div>
+</div>
+
 <script src="chords.js"></script>
 <script src="js/chordaudio.js"></script>
 <script src="tuner.js"></script>

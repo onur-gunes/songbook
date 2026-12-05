@@ -150,6 +150,8 @@ window.__bf = function (path, content, type) {
         ok('folder input accepts directories',
            cdp.eval("document.getElementById('backingFolder')"
                     ".hasAttribute('webkitdirectory')") is True)
+        ok('the progress panel starts hidden',
+           cdp.eval("document.getElementById('busyOverlay').hidden") is True)
         cdp.eval("location.hash = '#/krakow-ukulele'")
         cdp.wait_js("document.getElementById('songList').children.length === 15",
                     timeout=10)
@@ -221,14 +223,37 @@ window.__bf = function (path, content, type) {
         attach = cdp.eval("""
 (function () {
   window.confirm = function () { return true; };
-  return songbookTest.attachBackingFolderFiles([%s]).then(function (r) {
+  var promise = songbookTest.attachBackingFolderFiles([%s]);
+  var panel = document.getElementById('busyOverlay');
+  var shownAtStart = !panel.hidden;
+  var titleAtStart = document.getElementById('busyTitle').textContent;
+  var messageAtStart = document.getElementById('busyMessage').textContent;
+  return promise.then(function (r) {
     return { saved: r.saved,
              matched: r.matches.map(function (m) { return m.song.title; }),
-             status: document.getElementById('authorStatus').textContent };
+             status: document.getElementById('authorStatus').textContent,
+             shownAtStart: shownAtStart,
+             titleAtStart: titleAtStart,
+             messageAtStart: messageAtStart,
+             hiddenAfter: panel.hidden,
+             bodyBusyAfter: document.body.classList.contains('busy-open'),
+             progressShown: !document.getElementById('busyProgress').hidden,
+             countAfter: document.getElementById('busyCount').textContent };
   });
 })()
 """ % ', '.join(ATTACH_FILES))
         ok('two folder tracks are saved', attach['saved'] == 2, attach)
+        ok('a progress panel appears while the folder loads',
+           attach['shownAtStart'] is True, attach)
+        ok('the panel says what is happening and to keep the tab open',
+           'Reading backing files' in attach['titleAtStart'] and
+           'Keep this tab open' in attach['messageAtStart'],
+           [attach['titleAtStart'], attach['messageAtStart']])
+        ok('the panel reports per-track progress while saving',
+           attach['progressShown'] is True, attach)
+        ok('the panel closes when loading finishes',
+           attach['hiddenAfter'] is True and attach['bodyBusyAfter'] is False,
+           attach)
         ok('save summary reaches the author status',
            'Loaded 2 backing tracks' in attach['status'], attach['status'])
 
