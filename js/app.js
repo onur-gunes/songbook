@@ -80,6 +80,7 @@
         }
 
         SB.bindListControls();
+        if (SB.bindBackingLibrary) SB.bindBackingLibrary();
         SB.bindSongControls();
         if (SB.bindExportControls) SB.bindExportControls();
         if (SB.bindAuthorControls) SB.bindAuthorControls();
@@ -184,6 +185,9 @@
         trackTiming: function () { return SB.trackTiming ? SB.trackTiming() : null; },
         normalizeTrackMetadata: SB.normalizeTrackMetadata,
         attachBackingFiles: SB.attachBackingFiles,
+        matchBackingFolder: SB.matchBackingFolder,
+        saveBackingMatches: SB.saveBackingMatches,
+        attachBackingFolderFiles: SB.attachBackingFolderFiles,
         removeBackingTrack: SB.removeBackingTrack,
         backingMeta: function () { return SB.backingMeta ? SB.backingMeta() : null; },
         backingPlaying: function () { return SB.backingPlaying ? SB.backingPlaying() : false; },

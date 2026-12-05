@@ -5156,6 +5156,14 @@ button.structure-close,
                                 <span class="menu-item-hint">Re-fetch the imported source</span>
                             </span>
                         </button>
+                        <button id="backingFolderBtn" class="menu-item" type="button"
+                                role="menuitem" hidden>
+                            <span class="menu-item-icon" aria-hidden="true">♪</span>
+                            <span class="menu-item-body">
+                                <span class="menu-item-label">Load backing folder…</span>
+                                <span class="menu-item-hint">Match Backline files to this book by title</span>
+                            </span>
+                        </button>
                         <div class="menu-sep" role="separator"></div>
                         <button id="duplicateBookBtn" class="menu-item" type="button"
                                 role="menuitem" title="Duplicate this songbook" hidden>
@@ -5168,6 +5176,7 @@ button.structure-close,
                     </div>
                 </div>
                 <input id="importFile" type="file" accept=".json,application/json" multiple hidden>
+                <input id="backingFolder" type="file" webkitdirectory directory multiple hidden>
             </div>
         </div>
 
@@ -8992,6 +9001,655 @@ button.structure-close,
             /\.(mp3|wav|wave|flac|m4a|aac|ogg|oga|opus|aiff?)$/i.test(file.name);
     }
 
+    /* ---------------- backing folders ----------------
+     *
+     * Backline names each export "<title> - backing (<mix>).<ext>" and writes
+     * "<title> - songbook (<mix>).json" beside it. Batch output puts both in a
+     * per-song folder titled after the song. The title in the filename is the
+     * source file's title (often a YouTube title with artist, "Official Video",
+     * remaster tags and so on), which is why a folder cannot simply be matched
+     * by exact string equality against the songbook.
+     *
+     * The matcher below folds case, accents and punctuation, strips file
+     * decorations, and then compares whole-title containment plus an edit
+     * similarity. The artist is only a bonus: the backing track may come from
+     * a cover, and many folders only carry the title. Assignment is greedy over
+     * all song/group pairs so two songs can never claim the same audio file.
+     */
+
+    function relativePath(file) {
+        var path = file && file.webkitRelativePath;
+        if (!path) path = file && file.name ? file.name : '';
+        return String(path).replace(/\\/g, '/');
+    }
+
+    function pathBase(path) {
+        var parts = String(path || '').split('/');
+        return parts[parts.length - 1] || '';
+    }
+
+    function pathDir(path) {
+        var parts = String(path || '').split('/');
+        parts.pop();
+        return parts.join('/');
+    }
+
+    function withoutExtension(name) {
+        return String(name || '').replace(/\.[a-z0-9]{1,6}$/i, '');
+    }
+
+    function stripTrackSuffix(name) {
+        var s = withoutExtension(pathBase(name));
+        /* Drop Backline's export tail, not an arbitrary dash in the title. */
+        return s.replace(/\s+[-\u2013\u2014]\s+(?:backing|songbook)\b[\s\S]*$/i, '');
+    }
+
+    var FOLD_SPECIAL = {
+        '\u0142': 'l', '\u0141': 'l', '\u00f8': 'o', '\u00d8': 'o',
+        '\u0111': 'd', '\u00d0': 'd', '\u00df': 'ss', '\u00e6': 'ae',
+        '\u00c6': 'ae', '\u0153': 'oe', '\u0152': 'oe'
+    };
+
+    function foldBackingText(value) {
+        var s = String(value == null ? '' : value);
+        var out = '';
+        for (var i = 0; i < s.length; i++) {
+            var ch = s.charAt(i);
+            out += FOLD_SPECIAL[ch] || ch;
+        }
+        if (out.normalize) {
+            out = out.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+        }
+        return out.toLowerCase()
+            .replace(/&/g, ' and ')
+            .replace(/['\u2019`]/g, '')
+            .replace(/[^a-z0-9]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    /* Words that describe an upload rather than the song. They are dropped in
+     * one variant only, so a title that legitimately contains one (say "Video
+     * Games") still has its untouched form to match against. */
+    var TRACK_NOISE = {
+        official: 1, remaster: 1, remastered: 1, hd: 1, hq: 1,
+        '4k': 1, '8k': 1, '1080p': 1, '720p': 1, '480p': 1,
+        mv: 1, topic: 1, visualizer: 1, teledysk: 1, oficjalny: 1,
+        napisy: 1, lyrics: 1, lyric: 1, subtitles: 1, subtitle: 1,
+        subtitulado: 1
+    };
+
+    function stripBracketed(value) {
+        return String(value || '').replace(/[\(\[\{][^\)\]\}]*[\)\]\}]/g, ' ');
+    }
+
+    function dropNoiseWords(value) {
+        return foldBackingText(value).split(' ').filter(Boolean).filter(function (token) {
+            return TRACK_NOISE[token] !== 1;
+        }).join(' ');
+    }
+
+    function dropLeadingThe(value) {
+        var s = foldBackingText(value);
+        return s.indexOf('the ') === 0 ? s.slice(4) : s;
+    }
+
+    function addVariant(out, seen, value) {
+        var v = foldBackingText(value);
+        if (!v) return;
+        if (!seen[v]) { seen[v] = true; out.push(v); }
+        var t = dropLeadingThe(v);
+        if (t && !seen[t]) { seen[t] = true; out.push(t); }
+    }
+
+    function nameVariants(name) {
+        var out = [];
+        var seen = Object.create(null);
+        var base = stripTrackSuffix(name);
+        addVariant(out, seen, base);
+        addVariant(out, seen, stripBracketed(base));
+        addVariant(out, seen, dropNoiseWords(stripBracketed(base)));
+        addVariant(out, seen, dropNoiseWords(base));
+        /* Backline's batch folders commonly read "Artist - Title ...". The
+         * right side is the title without the artist prefix. */
+        var dash = base.match(/^(.+?)\s+[-\u2013\u2014]\s+(.+)$/);
+        if (dash) {
+            addVariant(out, seen, dash[2]);
+            addVariant(out, seen, stripBracketed(dash[2]));
+            addVariant(out, seen, dropNoiseWords(stripBracketed(dash[2])));
+        }
+        var lastDash = base.lastIndexOf(' - ');
+        if (lastDash > 0) addVariant(out, seen, base.slice(0, lastDash));
+        return out;
+    }
+
+    function artistFromName(name) {
+        var base = stripTrackSuffix(name);
+        var m = base.match(/^(.+?)\s+[-\u2013\u2014]\s+(.+)$/);
+        return m ? m[1] : '';
+    }
+
+    function tokens(value) {
+        return value ? String(value).split(' ').filter(Boolean) : [];
+    }
+
+    function containsSequence(haystack, needle) {
+        if (!needle.length || needle.length > haystack.length) return false;
+        for (var i = 0; i <= haystack.length - needle.length; i++) {
+            var ok = true;
+            for (var j = 0; j < needle.length; j++) {
+                if (haystack[i + j] !== needle[j]) { ok = false; break; }
+            }
+            if (ok) return true;
+        }
+        return false;
+    }
+
+    function editDistance(a, b) {
+        if (a === b) return 0;
+        var la = a.length, lb = b.length;
+        if (!la) return lb;
+        if (!lb) return la;
+        var prev = new Array(lb + 1);
+        var cur = new Array(lb + 1);
+        for (var j = 0; j <= lb; j++) prev[j] = j;
+        for (var i = 1; i <= la; i++) {
+            cur[0] = i;
+            var ca = a.charCodeAt(i - 1);
+            for (var k = 1; k <= lb; k++) {
+                var cost = ca === b.charCodeAt(k - 1) ? 0 : 1;
+                var min = prev[k] + 1;
+                if (cur[k - 1] + 1 < min) min = cur[k - 1] + 1;
+                if (prev[k - 1] + cost < min) min = prev[k - 1] + cost;
+                cur[k] = min;
+            }
+            var swap = prev; prev = cur; cur = swap;
+        }
+        return prev[lb];
+    }
+
+    function textSimilarity(a, b) {
+        if (!a || !b) return 0;
+        if (a === b) return 1;
+        var max = Math.max(a.length, b.length);
+        return max ? 1 - editDistance(a, b) / max : 0;
+    }
+
+    function titleSimilarity(a, b) {
+        if (!a || !b) return 0;
+        if (a === b) return 1;
+        var at = tokens(a), bt = tokens(b);
+        if (containsSequence(bt, at)) {
+            /* A one-word title inside a longer name is weak evidence ("Time"
+             * against "The Time of My Life"). scoreGroupForSong below keeps it
+             * only when the leftover words are decorations or the artist. */
+            return at.length === 1 && bt.length > 1 ? 0.8 : 0.97;
+        }
+        if (containsSequence(at, bt)) {
+            return bt.length === 1 && at.length > 1 ? 0.8 : 0.94;
+        }
+        var edit = textSimilarity(a, b);
+        var compact = textSimilarity(a.replace(/ /g, ''), b.replace(/ /g, ''));
+        var best = Math.max(edit, compact);
+        if (at.length && bt.length) {
+            var seen = Object.create(null);
+            var common = 0;
+            at.forEach(function (t) {
+                if (seen[t]) return;
+                seen[t] = true;
+                if (bt.indexOf(t) >= 0) common++;
+            });
+            var union = Object.create(null);
+            at.forEach(function (t) { union[t] = true; });
+            bt.forEach(function (t) { union[t] = true; });
+            var coverage = common / at.length;
+            var jaccard = common / Object.keys(union).length;
+            best = Math.max(best, 0.55 * coverage + 0.25 * jaccard + 0.20 * edit);
+        }
+        return best;
+    }
+
+    function addGroupName(group, name) {
+        var value = String(name || '').trim();
+        if (value && group.names.indexOf(value) < 0) group.names.push(value);
+    }
+
+    function prepareGroup(group) {
+        var seen = Object.create(null);
+        var artists = Object.create(null);
+        group.names.forEach(function (name) {
+            nameVariants(name).forEach(function (variant) {
+                if (!seen[variant]) { seen[variant] = true; group.titleVariants.push(variant); }
+            });
+            var artist = artistFromName(name);
+            var folded = foldBackingText(artist);
+            if (folded && !artists[folded]) {
+                artists[folded] = true;
+                group.artistNames.push(folded);
+            }
+        });
+        group.foldedNames = group.names.map(foldBackingText).filter(Boolean);
+    }
+
+    function findAudioForJson(entry, dir, audioItems) {
+        var sameDir = audioItems.filter(function (item) {
+            return !item.used && pathDir(relativePath(item.file)) === dir;
+        });
+        if (!sameDir.length) return null;
+
+        var audioName = entry.raw && typeof entry.raw.audio === 'string' ? pathBase(entry.raw.audio) : '';
+        if (audioName) {
+            var exact = sameDir.filter(function (item) {
+                return pathBase(item.file.name).toLowerCase() === audioName.toLowerCase();
+            })[0];
+            if (exact) return exact;
+
+            var target = foldBackingText(stripTrackSuffix(audioName));
+            var byName = sameDir.filter(function (item) {
+                return foldBackingText(stripTrackSuffix(item.file.name)) === target;
+            })[0];
+            if (byName) return byName;
+        }
+
+        var jsonStem = foldBackingText(stripTrackSuffix(entry.file.name));
+        var byStem = sameDir.filter(function (item) {
+            return foldBackingText(stripTrackSuffix(item.file.name)) === jsonStem;
+        })[0];
+        if (byStem) return byStem;
+        if (sameDir.length === 1) return sameDir[0];
+        return null;
+    }
+
+    function buildBackingGroups(files, entries) {
+        var audioItems = [];
+        files.forEach(function (file) {
+            if (isAudio(file)) audioItems.push({ file: file, used: false });
+        });
+
+        var groups = [];
+        entries.forEach(function (entry) {
+            var jsonPath = relativePath(entry.file);
+            var dir = pathDir(jsonPath);
+            var group = {
+                dir: dir,
+                meta: entry.meta,
+                audio: null,
+                audioName: '',
+                audioType: '',
+                label: '',
+                names: [],
+                titleVariants: [],
+                artistNames: []
+            };
+
+            /* The directory title, the sidecar's own title and (best of all)
+             * the metadata title are all hints for the same song. */
+            addGroupName(group, pathBase(dir));
+            addGroupName(group, stripTrackSuffix(entry.file.name));
+            if (entry.raw && typeof entry.raw.title === 'string') addGroupName(group, entry.raw.title);
+
+            var paired = findAudioForJson(entry, dir, audioItems);
+            if (paired) {
+                paired.used = true;
+                group.audio = paired.file;
+                group.audioName = pathBase(paired.file.name);
+                group.audioType = paired.file.type || '';
+                addGroupName(group, stripTrackSuffix(paired.file.name));
+            }
+
+            group.label = group.audioName ||
+                (entry.raw && typeof entry.raw.title === 'string' ? entry.raw.title : '') ||
+                pathBase(dir) || entry.file.name;
+            groups.push(group);
+        });
+
+        /* Audio with no sidecar still carries its own title in the filename or
+         * folder name, so it is a valid audio-only track. */
+        audioItems.forEach(function (item) {
+            if (item.used) return;
+            var audioPath = relativePath(item.file);
+            var dir = pathDir(audioPath);
+            var group = {
+                dir: dir,
+                meta: null,
+                audio: item.file,
+                audioName: pathBase(item.file.name),
+                audioType: item.file.type || '',
+                label: pathBase(item.file.name),
+                names: [],
+                titleVariants: [],
+                artistNames: []
+            };
+            addGroupName(group, pathBase(dir));
+            addGroupName(group, stripTrackSuffix(item.file.name));
+            groups.push(group);
+        });
+
+        groups.forEach(prepareGroup);
+        return groups;
+    }
+
+    function readFolderJson(files) {
+        var entries = [];
+        var errors = [];
+        var jsonFiles = files.filter(isJson);
+        var chain = Promise.resolve();
+        jsonFiles.forEach(function (file) {
+            chain = chain.then(function () {
+                return readJson(file).then(function (text) {
+                    var raw;
+                    try { raw = JSON.parse(text); }
+                    catch (e) {
+                        errors.push({ name: file.name, reason: 'not valid JSON' });
+                        return;
+                    }
+                    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+                        errors.push({ name: file.name, reason: 'not a metadata object' });
+                        return;
+                    }
+                    var normalised = SB.normalizeTrackMetadata(raw);
+                    if (!normalised) return; /* unrelated JSON, or no duration */
+                    entries.push({ file: file, raw: raw, meta: normalised });
+                }, function (err) {
+                    errors.push({ name: file.name, reason: err.message });
+                });
+            });
+        });
+        return chain.then(function () {
+            return { entries: entries, errors: errors };
+        });
+    }
+
+    var TITLE_MIN = 0.75;
+    var MATCH_MIN = 0.82;
+
+    /* Words that can follow a title without changing which song it is. Used
+     * only to check the leftover tokens when a one-word title sits inside a
+     * longer candidate name, so "Creep" may match "Radiohead Creep Official
+     * Video" but "Love" does not match "The Beatles - Love Story". */
+    var TRACK_DECORATORS = {
+        video: 1, music: 1, audio: 1, official: 1, live: 1, version: 1,
+        remix: 1, remixed: 1, cover: 1, lyric: 1, lyrics: 1, mv: 1,
+        hd: 1, hq: 1, '4k': 1, '8k': 1, edit: 1, radio: 1, session: 1,
+        sessions: 1, unplugged: 1, acoustic: 1
+    };
+
+    function hasOnlyDecorations(remaining) {
+        for (var i = 0; i < remaining.length; i++) {
+            if (TRACK_NOISE[remaining[i]] !== 1 && TRACK_DECORATORS[remaining[i]] !== 1) return false;
+        }
+        return true;
+    }
+
+    function shortTitleResidualScore(songTitle, songArtist, group) {
+        var titleTokens = tokens(songTitle);
+        var artistTokens = tokens(songArtist);
+        var best = 0;
+        group.foldedNames.forEach(function (name) {
+            var nameTokens = tokens(name);
+            if (!containsSequence(nameTokens, titleTokens)) return;
+            var remaining = nameTokens.filter(function (token) {
+                return titleTokens.indexOf(token) < 0 && artistTokens.indexOf(token) < 0;
+            });
+            best = Math.max(best, hasOnlyDecorations(remaining) ? 0.82 : 0.6);
+        });
+        return best;
+    }
+
+    function scoreGroupForSong(song, group) {
+        var songTitle = foldBackingText(song.title || '');
+        var titleScore = 0;
+        group.titleVariants.forEach(function (candidate) {
+            var score = titleSimilarity(songTitle, candidate);
+            if (score > titleScore) titleScore = score;
+        });
+
+        var songArtist = foldBackingText(song.artist || '');
+        var artistScore = 0;
+        /* Never let a generic one-token artist ("the", "and") turn a weak
+         * title overlap into a match, but do allow real one-word names
+         * ("Radiohead", "U2") to break a tie. */
+        var artistUsable = songArtist.length >= 2 &&
+            ['the', 'and', 'a', 'an', 'of'].indexOf(songArtist) < 0;
+        if (artistUsable) {
+            group.artistNames.forEach(function (candidate) {
+                var score;
+                if (candidate === songArtist) score = 1;
+                else if (containsSequence(tokens(candidate), tokens(songArtist))) score = 0.98;
+                else score = textSimilarity(candidate, songArtist);
+                if (score > artistScore) artistScore = score;
+            });
+            var artistTokens = tokens(songArtist);
+            group.foldedNames.forEach(function (name) {
+                if (containsSequence(tokens(name), artistTokens) && artistScore < 0.97) {
+                    artistScore = 0.97;
+                }
+            });
+        }
+
+        /* A one-word title is a weak containment match. Keep it only when the
+         * rest of the name is decoration (or the artist), never when another
+         * meaningful title word remains. */
+        if (titleScore === 0.8) {
+            titleScore = shortTitleResidualScore(songTitle, songArtist, group);
+        }
+
+        return {
+            titleScore: titleScore,
+            artistScore: artistScore,
+            score: titleScore + 0.18 * artistScore
+        };
+    }
+
+    /* Match the files in a chosen folder to a list of songs without writing
+     * anything. Exposed separately so the matching can be tested and previewed.
+     * Returns { matches, unmatchedSongs, unusedGroups, jsonErrors }. */
+    SB.matchBackingFolder = function (files, songs) {
+        var list = Array.prototype.slice.call(files || []);
+        var targets = songs || SB.activeSongs();
+        return readFolderJson(list).then(function (parsed) {
+            var groups = buildBackingGroups(list, parsed.entries);
+            var pairs = [];
+
+            targets.forEach(function (song, songIndex) {
+                groups.forEach(function (group, groupIndex) {
+                    var result = scoreGroupForSong(song, group);
+                    if (result.titleScore < TITLE_MIN || result.score < MATCH_MIN) return;
+                    pairs.push({
+                        song: song,
+                        group: group,
+                        score: result.score,
+                        titleScore: result.titleScore,
+                        artistScore: result.artistScore,
+                        songIndex: songIndex,
+                        groupIndex: groupIndex
+                    });
+                });
+            });
+
+            /* Highest-confidence pair wins first, then each song and each
+             * group is removed from the pool. That keeps a folder with one
+             * file from populating two similar songs. */
+            pairs.sort(function (a, b) {
+                if (b.score !== a.score) return b.score - a.score;
+                return a.songIndex - b.songIndex || a.groupIndex - b.groupIndex;
+            });
+
+            var songTaken = Object.create(null);
+            var groupTaken = Object.create(null);
+            var matches = [];
+            pairs.forEach(function (pair) {
+                if (songTaken[pair.songIndex] || groupTaken[pair.groupIndex]) return;
+                songTaken[pair.songIndex] = true;
+                groupTaken[pair.groupIndex] = true;
+                matches.push(pair);
+            });
+            matches.sort(function (a, b) { return a.songIndex - b.songIndex; });
+
+            return {
+                matches: matches,
+                unmatchedSongs: targets.filter(function (_, index) { return !songTaken[index]; }),
+                unusedGroups: groups.filter(function (_, index) { return !groupTaken[index]; }),
+                jsonErrors: parsed.errors
+            };
+        });
+    };
+
+    /* Persist an already-matched set. Kept separate from the picker so the
+     * write path has no confirm/alert side effects. */
+    SB.saveBackingMatches = function (matches, bookId) {
+        var id = bookId || (SB.state.active && SB.state.active.id);
+        if (!id) return Promise.reject(new Error('Open a songbook first'));
+        var list = (matches || []).filter(function (match) {
+            return match && match.song && match.group &&
+                (match.group.audio || match.group.meta);
+        });
+
+        var chain = Promise.resolve();
+        list.forEach(function (match) {
+            var group = match.group;
+            var record = {
+                key: trackKey(id, match.song.id),
+                sb: id,
+                song: match.song.id,
+                meta: group.meta || null,
+                audio: group.audio || null,
+                audioName: group.audio ? (group.audioName || pathBase(group.audio.name)) : '',
+                audioType: group.audio ? (group.audioType || group.audio.type || '') : '',
+                updatedAt: Date.now()
+            };
+            chain = chain.then(function () { return SB.idbTrackPut(record); });
+        });
+
+        return chain.then(function () {
+            var current = SB.state.currentSong;
+            if (current && SB.state.active && SB.state.active.id === id) {
+                for (var i = 0; i < list.length; i++) {
+                    if (list[i].song.id === current.id) {
+                        if (SB.loadBackingForSong) SB.loadBackingForSong(current);
+                        break;
+                    }
+                }
+            }
+            return list.length;
+        });
+    };
+
+    function titleList(items, limit) {
+        var names = items.map(function (item) {
+            return item.title || item.name || '';
+        }).filter(Boolean);
+        var shown = names.slice(0, limit);
+        if (names.length > shown.length) shown.push('…');
+        return shown.join(', ');
+    }
+
+    function matchPrompt(result, book) {
+        var lines = [
+            'Load ' + result.matches.length + ' backing track' +
+                (result.matches.length === 1 ? '' : 's') +
+                ' into “' + book.name + '”?',
+            ''
+        ];
+        result.matches.slice(0, 10).forEach(function (match) {
+            lines.push('• ' + match.song.title + ' — ' + match.group.label);
+        });
+        if (result.matches.length > 10) {
+            lines.push('…and ' + (result.matches.length - 10) + ' more');
+        }
+        if (result.unmatchedSongs.length) {
+            lines.push('');
+            lines.push('No match for ' + result.unmatchedSongs.length + ' song' +
+                (result.unmatchedSongs.length === 1 ? '' : 's') + ': ' +
+                titleList(result.unmatchedSongs, 8));
+        }
+        if (result.jsonErrors.length) {
+            lines.push('');
+            lines.push('Ignored ' + result.jsonErrors.length + ' metadata file' +
+                (result.jsonErrors.length === 1 ? '' : 's') + ': ' +
+                titleList(result.jsonErrors, 4));
+        }
+        lines.push('');
+        lines.push('Existing backing tracks for these songs will be replaced.');
+        return lines.join('\n');
+    }
+
+    SB.attachBackingFolderFiles = function (files) {
+        var book = SB.state.active;
+        if (!book) return Promise.reject(new Error('Open a songbook first'));
+        var list = Array.prototype.slice.call(files || []);
+        if (!list.length) return Promise.resolve(null);
+
+        if (SB.setAuthorStatus) {
+            SB.setAuthorStatus('Matching backing tracks in “' + book.name + '”…', false, true);
+        }
+
+        return SB.matchBackingFolder(list, book.songs).then(function (result) {
+            if (!result.matches.length) {
+                var none = 'No backing tracks matched the songs in “' + book.name + '”.';
+                if (result.unmatchedSongs.length) {
+                    none += ' ' + result.unmatchedSongs.length + ' song' +
+                        (result.unmatchedSongs.length === 1 ? '' : 's') + ' had no match.';
+                }
+                if (result.jsonErrors.length) {
+                    none += ' ' + result.jsonErrors.length + ' metadata file' +
+                        (result.jsonErrors.length === 1 ? '' : 's') + ' could not be read.';
+                }
+                if (SB.setAuthorStatus) SB.setAuthorStatus(none, true);
+                return result;
+            }
+
+            if (!window.confirm(matchPrompt(result, book))) {
+                result.cancelled = true;
+                if (SB.setAuthorStatus) SB.setAuthorStatus('Backing folder cancelled.', false, true);
+                return result;
+            }
+
+            if (SB.setAuthorStatus) SB.setAuthorStatus('Loading backing tracks…', false, true);
+            return SB.saveBackingMatches(result.matches, book.id).then(function (saved) {
+                result.saved = saved;
+                var summary = 'Loaded ' + saved + ' backing track' +
+                    (saved === 1 ? '' : 's') + ' into “' + book.name + '”';
+                if (result.unmatchedSongs.length) {
+                    summary += ' · ' + result.unmatchedSongs.length + ' without a match';
+                }
+                if (result.jsonErrors.length) {
+                    summary += ' · ' + result.jsonErrors.length + ' metadata file' +
+                        (result.jsonErrors.length === 1 ? '' : 's') + ' ignored';
+                }
+                if (SB.setAuthorStatus) SB.setAuthorStatus(summary + '.');
+                return result;
+            });
+        });
+    };
+
+    var libraryBound = false;
+
+    SB.syncBackingFolderButton = function () {
+        var button = SB.$('backingFolderBtn');
+        if (button) button.hidden = !SB.state.active;
+    };
+
+    SB.bindBackingLibrary = function () {
+        if (libraryBound) return;
+        var button = SB.$('backingFolderBtn');
+        var input = SB.$('backingFolder');
+        if (!button || !input) return;
+        libraryBound = true;
+
+        button.addEventListener('click', function () { input.click(); });
+        input.addEventListener('change', function () {
+            var files = Array.prototype.slice.call(input.files || []);
+            input.value = '';
+            if (!files.length) return;
+            SB.attachBackingFolderFiles(files).catch(function (err) {
+                if (SB.setAuthorStatus) {
+                    SB.setAuthorStatus('Could not load the backing folder: ' + err.message, true);
+                }
+            });
+        });
+    };
+
     SB.attachBackingFiles = function (files) {
         var keyIds = ids();
         if (!keyIds) return Promise.reject(new Error('Open a song first'));
@@ -9807,6 +10465,7 @@ button.structure-close,
         if (rf) rf.hidden = !(sb && sb.imported && sb.sourceUrl);
         var ex = SB.$('exportSongsBtn');
         if (ex) ex.hidden = !sb;
+        if (SB.syncBackingFolderButton) SB.syncBackingFolderButton();
         if (SB.applyBrand) SB.applyBrand();
     }
 
@@ -20724,6 +21383,7 @@ button.structure-close,
         }
 
         SB.bindListControls();
+        if (SB.bindBackingLibrary) SB.bindBackingLibrary();
         SB.bindSongControls();
         if (SB.bindExportControls) SB.bindExportControls();
         if (SB.bindAuthorControls) SB.bindAuthorControls();
@@ -20828,6 +21488,9 @@ button.structure-close,
         trackTiming: function () { return SB.trackTiming ? SB.trackTiming() : null; },
         normalizeTrackMetadata: SB.normalizeTrackMetadata,
         attachBackingFiles: SB.attachBackingFiles,
+        matchBackingFolder: SB.matchBackingFolder,
+        saveBackingMatches: SB.saveBackingMatches,
+        attachBackingFolderFiles: SB.attachBackingFolderFiles,
         removeBackingTrack: SB.removeBackingTrack,
         backingMeta: function () { return SB.backingMeta ? SB.backingMeta() : null; },
         backingPlaying: function () { return SB.backingPlaying ? SB.backingPlaying() : false; },
