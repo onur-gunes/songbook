@@ -159,7 +159,18 @@ def main():
            abs(y_during_intro - y_start) < 5, '%s -> %s' % (y_start, y_during_intro))
         ok('timing-only scroll starts after the intro', y_after_intro > y_during_intro + 20,
            '%s -> %s' % (y_during_intro, y_after_intro))
-        cdp.eval("document.getElementById('scrollBtn').click()")
+        deadline = time.time() + 4
+        while time.time() < deadline and cdp.eval('songbookTest.scrollState.playing') is True:
+            time.sleep(0.1)
+        timing_end = cdp.eval('songbookTest.scrollEndY()')
+        timing_page = cdp.eval('songbookTest.scrollBounds()')
+        y_timing_end = cdp.eval('window.pageYOffset')
+        ok('timing-only scroll finishes at the sheet end',
+           abs(y_timing_end - timing_end) <= 2,
+           'y=%s end=%s' % (y_timing_end, timing_end))
+        ok('timing-only scroll stops above the page bottom',
+           y_timing_end < timing_page - 500,
+           'y=%s page=%s' % (y_timing_end, timing_page))
         cdp.eval("document.getElementById('scrollReset').click()")
         cdp.eval("document.getElementById('sheet').style.paddingBottom = ''")
 
@@ -231,7 +242,34 @@ def main():
         cdp.eval("document.getElementById('scrollBtn').click()")  # pause again
         time.sleep(0.1)
         ok('second pause stops audio', cdp.eval('songbookTest.backingPlaying()') is False)
+
+        # --- the audio clock stops at the last lyric line, not the page end --
+        cdp.eval("document.getElementById('scrollBtn').click()")  # resume
+        cdp.eval("document.getElementById('backingAudio').currentTime = 1.85")
+        deadline = time.time() + 4
+        while time.time() < deadline and cdp.eval('songbookTest.backingPlaying()') is True:
+            time.sleep(0.1)
+        time.sleep(0.1)
+        sheet_end = cdp.eval('songbookTest.scrollEndY()')
+        page_max = cdp.eval('songbookTest.scrollBounds()')
+        y_end = cdp.eval('window.pageYOffset')
+        ok('audio scroll finishes at the sheet end',
+           abs(y_end - sheet_end) <= 2, 'y=%s end=%s' % (y_end, sheet_end))
+        ok('audio scroll stops above the page bottom',
+           y_end < page_max - 500, 'y=%s page=%s' % (y_end, page_max))
+
+        # --- audio still plays when the sheet fits on screen (no scroll) -----
         cdp.eval("document.getElementById('scrollReset').click()")
+        cdp.eval("document.getElementById('sheet').style.display = 'none'")
+        time.sleep(0.05)
+        cdp.eval("document.getElementById('scrollBtn').click()")
+        time.sleep(0.2)
+        ok('backing audio starts with no page distance to scroll',
+           cdp.eval('songbookTest.backingPlaying()') is True)
+        cdp.eval("document.getElementById('scrollBtn').click()")
+        time.sleep(0.1)
+        cdp.eval("document.getElementById('scrollReset').click()")
+        cdp.eval("document.getElementById('sheet').style.display = ''")
 
         # --- a track left paused mid-song starts the scroll at the top -----
         cdp.eval("document.getElementById('sheet').style.paddingBottom = '1400px'")

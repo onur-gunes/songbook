@@ -626,6 +626,7 @@
         if (rf) rf.hidden = !(sb && sb.imported && sb.sourceUrl);
         var ex = SB.$('exportSongsBtn');
         if (ex) ex.hidden = !sb;
+        if (SB.syncBackingFolderButton) SB.syncBackingFolderButton();
         if (SB.applyBrand) SB.applyBrand();
     }
 

@@ -172,7 +172,9 @@ attached to `SB`.
 - **Backing track** — load a Backline mix and its metadata JSON per song. The
   metadata supplies the exact recording duration and vocal entry, so the
   scroll waits through the intro and follows the audio clock; audio-only and
-  metadata-only are both supported. See [Backing tracks](#backing-tracks).
+  metadata-only are both supported. **Load backing folder…** in the songbook
+  menu matches a whole folder to the book by title. See
+  [Backing tracks](#backing-tracks).
 - **Metronome** — clicks at the song's `bpm`, accenting beat 1 according to
   `time`. Adjust the tempo and it is remembered for that song; the ↺ button
   next to the stepper drops that override and returns to the song's documented
@@ -303,6 +305,30 @@ offline. Load them together or separately:
   the intro, starts moving at `vocalStart`, and reaches the end with the track.
   The scroll-speed controls are disabled while audio is attached because the
   recording is the clock.
+
+### Load a whole folder
+
+**Load backing folder…** in the songbook's **⋯** menu takes a folder of
+Backline exports and fills in every song it can match, instead of loading each
+song by hand. It understands both a flat folder of exports and Backline's batch
+layout with one folder per song.
+
+Matching is deliberately forgiving. Filenames are compared with their case,
+accents, punctuation and the ` - backing (<mix>)` / ` - songbook (<mix>)` tail
+removed, and upload decorations such as artist prefixes, `(Official Video)`,
+`(Remastered)`, `(MTV Unplugged)`, "Napisy PL" and HD/4K tags are ignored. That
+lets `Simon & Garfunkel - The Sound Of Silence (music video 1966)` fill in the
+songbook's **The Sound of Silence**, and `Marek Grechuta Ocalić od
+zapomnienia` fill in **Ocalić od zapomnienia**. Small spelling differences such
+as *Harbor* / *Harbour* still match; a one-word title inside a long unrelated
+name does not.
+
+Audio and its sidecar JSON are paired through the metadata's `audio` field (or
+by the matching title), so a metadata-only or audio-only export still works. A
+folder selection is previewed first: the app lists what it matched and what it
+did not before anything is stored. Existing backing tracks for matched songs
+are replaced; songs without a confident match are left untouched and named in
+the summary.
 
 Backline writes the metadata beside every export. Its format is:
 
@@ -913,6 +939,9 @@ python3 tests/empty.py  http://localhost:8777
 
 # import -> IndexedDB -> reload -> remove; export -> import round-trip
 python3 tests/import.py http://localhost:8777
+
+# backing folder -> songbook matching and per-song apply/reload
+python3 tests/backing_folder.py http://localhost:8777
 
 # in-app authoring: create, add, edit source, reorder, remove, duplicate,
 # keyboard focus and export/re-import of the stored source

@@ -109,6 +109,11 @@ jobs:
       - name: Import / IndexedDB tests
         run: python3 tests/import.py "$BASE_URL"
 
+      # Folder -> songbook matching, including artist prefixes, upload tags,
+      # accents, spelling differences and the IndexedDB apply/reload path.
+      - name: Backing folder matching tests
+        run: python3 tests/backing_folder.py "$BASE_URL"
+
       # Creating, adding to, editing, reordering, removing and duplicating
       # songbooks, keyboard focus/validation, and source export/re-import.
       - name: Songbook authoring tests
