@@ -82,6 +82,14 @@
                                 <span class="menu-item-hint">Re-fetch the imported source</span>
                             </span>
                         </button>
+                        <button id="backingFolderBtn" class="menu-item" type="button"
+                                role="menuitem" hidden>
+                            <span class="menu-item-icon" aria-hidden="true">♪</span>
+                            <span class="menu-item-body">
+                                <span class="menu-item-label">Load backing folder…</span>
+                                <span class="menu-item-hint">Match Backline files to this book by title</span>
+                            </span>
+                        </button>
                         <div class="menu-sep" role="separator"></div>
                         <button id="duplicateBookBtn" class="menu-item" type="button"
                                 role="menuitem" title="Duplicate this songbook" hidden>
@@ -94,6 +102,7 @@
                     </div>
                 </div>
                 <input id="importFile" type="file" accept=".json,application/json" multiple hidden>
+                <input id="backingFolder" type="file" webkitdirectory directory multiple hidden>
             </div>
         </div>
 
