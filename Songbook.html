@@ -3072,6 +3072,91 @@ body.pattern-open { overflow: hidden; }
 
 #backingAudio { display: none; }
 
+/* Blocking progress for long backing-folder imports. The panel is intentionally
+ * status-only (no controls): there is nothing to decide until it finishes, and
+ * an accidental click or Escape should not abandon a half-written import. */
+
+body.busy-open { overflow: hidden; }
+
+.busy-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1300;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: color-mix(in srgb, #090b0f 58%, transparent);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+}
+
+.busy-panel {
+    width: min(380px, 100%);
+    padding: 24px 22px 20px;
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    background: var(--surface);
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.32);
+    text-align: center;
+}
+
+.busy-spinner {
+    width: 42px;
+    height: 42px;
+    margin: 0 auto 14px;
+    border: 3px solid color-mix(in srgb, var(--accent) 22%, transparent);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: busy-spin 0.8s linear infinite;
+}
+
+@keyframes busy-spin {
+    to { transform: rotate(360deg); }
+}
+
+.busy-title {
+    margin: 0 0 6px;
+    font-size: 1.05rem;
+    line-height: 1.25;
+}
+
+.busy-message {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.82rem;
+    line-height: 1.45;
+}
+
+.busy-progress {
+    height: 6px;
+    margin: 16px 0 8px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.busy-bar {
+    width: 0;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent);
+    transition: width 0.2s ease;
+}
+
+.busy-count {
+    margin: 0;
+    min-height: 1.1em;
+    color: var(--muted);
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .busy-spinner { animation-duration: 2.4s; }
+    .busy-bar { transition: none; }
+}
+
 /* notes */
 
 .notes-block { margin-top: 26px; }
@@ -5901,6 +5986,21 @@ button.structure-close,
         <p class="tuner-attrib">Pitch engine adapted from
             <a href="https://github.com/fgnass/tuner" target="_blank" rel="noopener noreferrer">fgnass/tuner</a> · MIT
         </p>
+    </div>
+</div>
+
+<!-- Reading a folder and storing dozens of audio blobs can take a while.
+     This blocking panel keeps the app from looking frozen, and beforeunload
+     in js/backing.js asks before closing the tab mid-import. -->
+<div id="busyOverlay" class="busy-overlay" hidden>
+    <div class="busy-panel" role="status" aria-live="polite" aria-atomic="true">
+        <div class="busy-spinner" aria-hidden="true"></div>
+        <h2 id="busyTitle" class="busy-title">Loading backing tracks…</h2>
+        <p id="busyMessage" class="busy-message">Keep this tab open.</p>
+        <div id="busyProgress" class="busy-progress" hidden aria-hidden="true">
+            <div id="busyBar" class="busy-bar"></div>
+        </div>
+        <p id="busyCount" class="busy-count"></p>
     </div>
 </div>
 
@@ -9496,14 +9596,19 @@ button.structure-close,
     };
 
     /* Persist an already-matched set. Kept separate from the picker so the
-     * write path has no confirm/alert side effects. */
-    SB.saveBackingMatches = function (matches, bookId) {
+     * write path has no confirm/alert side effects. options.onProgress(done,
+     * total) is optional and fires after each blob is stored. */
+    SB.saveBackingMatches = function (matches, bookId, options) {
         var id = bookId || (SB.state.active && SB.state.active.id);
         if (!id) return Promise.reject(new Error('Open a songbook first'));
+        var opts = options || {};
         var list = (matches || []).filter(function (match) {
             return match && match.song && match.group &&
                 (match.group.audio || match.group.meta);
         });
+        var total = list.length;
+        var done = 0;
+        if (opts.onProgress) opts.onProgress(done, total);
 
         var chain = Promise.resolve();
         list.forEach(function (match) {
@@ -9518,7 +9623,12 @@ button.structure-close,
                 audioType: group.audio ? (group.audioType || group.audio.type || '') : '',
                 updatedAt: Date.now()
             };
-            chain = chain.then(function () { return SB.idbTrackPut(record); });
+            chain = chain.then(function () {
+                return SB.idbTrackPut(record).then(function () {
+                    done += 1;
+                    if (opts.onProgress) opts.onProgress(done, total);
+                });
+            });
         });
 
         return chain.then(function () {
@@ -9574,6 +9684,64 @@ button.structure-close,
         return lines.join('\n');
     }
 
+    var busyEls = null;
+
+    function busyParts() {
+        if (busyEls) return busyEls;
+        var overlay = SB.$('busyOverlay');
+        if (!overlay) return null;
+        busyEls = {
+            overlay: overlay,
+            title: SB.$('busyTitle'),
+            message: SB.$('busyMessage'),
+            progress: SB.$('busyProgress'),
+            bar: SB.$('busyBar'),
+            count: SB.$('busyCount')
+        };
+        return busyEls;
+    }
+
+    /* A folder import reads every sidecar and then writes one IndexedDB record
+     * per song. On a large book that is long enough for the page to look hung,
+     * so the whole operation is wrapped in a blocking panel with a spinner and
+     * a determinate save counter. Nothing else in the app can be clicked until
+     * it closes, and bindBackingLibrary adds a beforeunload guard. */
+    SB.showBusy = function (title, message) {
+        var els = busyParts();
+        if (!els) return;
+        if (els.title) els.title.textContent = title || 'Working…';
+        if (els.message) els.message.textContent = message || '';
+        if (els.progress) els.progress.hidden = true;
+        if (els.bar) els.bar.style.width = '0%';
+        if (els.count) els.count.textContent = '';
+        els.overlay.hidden = false;
+        document.body.classList.add('busy-open');
+    };
+
+    SB.setBusyProgress = function (done, total, label) {
+        var els = busyParts();
+        if (!els) return;
+        if (els.progress) els.progress.hidden = false;
+        var pct = total ? Math.round(done / total * 100) : 0;
+        if (els.bar) els.bar.style.width = Math.max(0, Math.min(100, pct)) + '%';
+        if (els.count) {
+            els.count.textContent = label ||
+                ('Track ' + done + ' of ' + total);
+        }
+    };
+
+    SB.hideBusy = function () {
+        var els = busyParts();
+        if (!els) return;
+        els.overlay.hidden = true;
+        document.body.classList.remove('busy-open');
+    };
+
+    SB.isBusy = function () {
+        var els = busyParts();
+        return !!(els && !els.overlay.hidden);
+    };
+
     SB.attachBackingFolderFiles = function (files) {
         var book = SB.state.active;
         if (!book) return Promise.reject(new Error('Open a songbook first'));
@@ -9583,9 +9751,14 @@ button.structure-close,
         if (SB.setAuthorStatus) {
             SB.setAuthorStatus('Matching backing tracks in “' + book.name + '”…', false, true);
         }
+        SB.showBusy(
+            'Reading backing files…',
+            'Matching audio and Backline metadata to “' + book.name +
+            '”. Keep this tab open — this can take a minute for a large folder.');
 
         return SB.matchBackingFolder(list, book.songs).then(function (result) {
             if (!result.matches.length) {
+                SB.hideBusy();
                 var none = 'No backing tracks matched the songs in “' + book.name + '”.';
                 if (result.unmatchedSongs.length) {
                     none += ' ' + result.unmatchedSongs.length + ' song' +
@@ -9599,14 +9772,30 @@ button.structure-close,
                 return result;
             }
 
+            /* The native confirm sits above the page, so drop the panel first;
+             * matching is finished and nothing is being written yet. */
+            SB.hideBusy();
             if (!window.confirm(matchPrompt(result, book))) {
                 result.cancelled = true;
                 if (SB.setAuthorStatus) SB.setAuthorStatus('Backing folder cancelled.', false, true);
                 return result;
             }
 
+            var total = result.matches.length;
+            SB.showBusy(
+                'Loading backing tracks…',
+                'Saving ' + total + ' track' + (total === 1 ? '' : 's') +
+                ' into this browser. Keep this tab open.');
+            SB.setBusyProgress(0, total, 'Starting…');
             if (SB.setAuthorStatus) SB.setAuthorStatus('Loading backing tracks…', false, true);
-            return SB.saveBackingMatches(result.matches, book.id).then(function (saved) {
+
+            return SB.saveBackingMatches(result.matches, book.id, {
+                onProgress: function (done, all) {
+                    SB.setBusyProgress(done, all,
+                        done >= all ? 'Finishing…' : 'Track ' + done + ' of ' + all);
+                }
+            }).then(function (saved) {
+                SB.hideBusy();
                 result.saved = saved;
                 var summary = 'Loaded ' + saved + ' backing track' +
                     (saved === 1 ? '' : 's') + ' into “' + book.name + '”';
@@ -9619,7 +9808,13 @@ button.structure-close,
                 }
                 if (SB.setAuthorStatus) SB.setAuthorStatus(summary + '.');
                 return result;
+            }, function (err) {
+                SB.hideBusy();
+                throw err;
             });
+        }, function (err) {
+            SB.hideBusy();
+            throw err;
         });
     };
 
@@ -9643,10 +9838,19 @@ button.structure-close,
             input.value = '';
             if (!files.length) return;
             SB.attachBackingFolderFiles(files).catch(function (err) {
+                SB.hideBusy();
                 if (SB.setAuthorStatus) {
                     SB.setAuthorStatus('Could not load the backing folder: ' + err.message, true);
                 }
             });
+        });
+
+        /* A half-written import leaves songs with new metadata but no audio,
+         * so closing or reloading mid-save gets the browser's leave prompt. */
+        window.addEventListener('beforeunload', function (event) {
+            if (!SB.isBusy()) return;
+            event.preventDefault();
+            event.returnValue = '';
         });
     };
 
